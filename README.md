@@ -58,6 +58,7 @@ público e útil.
 | **Textos** | Formais (contratos, petições, certidões, ofícios, Diário Oficial) e informais (chat, WhatsApp, e-mail) | Texto vindo de OCR, logs/JSON/CSV |
 | **Idioma** | Português do Brasil | Outros idiomas (aceitamos perda de desempenho neles) |
 | **Entrega** | Modelo, dataset, pacote PyPI e demo no HF Space | API REST, Docker, deploy em produção |
+| **Inferência** | Regex + GLiNER + fusão, sem LLM | LLM como "segunda opinião" nos spans de baixa confiança (cascata, experimento da v2) |
 
 ##  Entidades da v1
 
@@ -98,7 +99,7 @@ CRM/CREA/CRP, chassi e filiação (como relação).
 
 > **Regra de rotulagem:** o modelo rotula **pelo contexto**, não pelo checksum. Um "CPF" com
 > dígito verificador errado (erro de digitação) continua sendo dado sensível e deve ser
-> detectado. A camada de regex apenas anexa o metadado `checksum_valid`.
+> detectado. A camada de regex apenas anexa o metadado `checksum_valid`. A llm nunca vai inferir no contexto, mas ela ensinou o GLiner a identifica-lo
 
 ##  Arquitetura
 
@@ -121,13 +122,40 @@ flowchart LR
     A --> O["Texto anonimizado"]
 ```
 
-### Regras de fusão
+### Fusão
 
-1. **União** dos spans das duas fontes — prioridade é recall.
-2. Sobreposição em **rótulo de ID** → vence a **regex com checksum válido**.
-3. Sobreposição em **rótulo genérico** (`person`, `address`…) → vence o **modelo**.
-4. Demais casos → vence o **span mais longo**; empate → **maior confiança**.
-5. **Threshold por rótulo**, calibrado no conjunto de validação (não um 0,5 fixo).
+A fusão recebe os spans da regex e os do modelo e devolve **uma lista sem sobreposições**. O
+princípio é que cada camada decide o que faz melhor:
+
+- **Bordas** (posição de início e fim do span) → **regex**, que casa exatamente do primeiro ao
+  último dígito. Errar a borda vaza um dígito ou come uma palavra ao mascarar.
+- **Rótulo** → **modelo**, que lê o contexto. CPF, CNH, PIS e RENAVAM têm 11 dígitos, e um mesmo
+  número pode passar no DV de mais de um deles: só o contexto desempata.
+
+**Algoritmo:**
+
+```
+1. Filtra os spans do modelo pelo threshold do rótulo (calibrado na validação, não um 0,5 fixo)
+2. A regex devolve, para cada trecho, os rótulos candidatos e o DV de cada um
+3. Agrupa os spans que compartilham ≥ 1 caractere num "cluster"
+4. Para cada cluster:
+   a. só uma fonte                         → mantém o span (união: prioridade é recall)
+   b. rótulo de ID, modelo ∈ candidatos    → rótulo do modelo + bordas da regex
+   c. rótulo de ID, modelo ∉ candidatos    → vence a regex com DV válido
+   d. rótulo genérico (person, address…)   → vence o modelo
+   e. qualquer outro conflito              → span mais longo; empate → maior confiança
+5. Devolve a lista ordenada, sem sobreposição
+```
+
+**Casos esperados** (cada linha vira um teste no `pytest`, com um modelo falso, sem GPU):
+
+| Texto | Regex | Modelo | Final | Passo |
+|---|---|---|---|---|
+| "Maria, cpf 12345678909" | cpf | person + cpf | person + cpf | 4a + 4b |
+| "CNH nº 12345678900" | {cpf, cnh} | cnh | cnh (bordas da regex) | 4b |
+| "meu CPF é 123.456.789-00" (DV errado) | cpf ✗DV | cpf | cpf, `checksum_valid: false` | 4b |
+| "Pedido 123.456.789-09" | cpf ✓DV | — | cpf (falso positivo aceito pela prioridade em recall) | 4a |
+| "Rua Augusta, 1500" | — | address | address | 4a |
 
 ### Estratégias de anonimização
 
@@ -165,7 +193,7 @@ flowchart TD
     TPL --> PH
     CORP --> PSEUDO["Pseudonimização<br/>PESSOA/LOCAL → Faker pt_BR<br/>descarta nomes não anotados"]
     PSEUDO --> INJ["Injeção de IDs"]
-    PH --> FILL["Preenchimento<br/>geradores com DV válido · Faker pt_BR<br/>variação de formato"]
+    PH --> FILL["Preenchimento<br/>geradores: ~90% DV válido, ~10% corrompido<br/>Faker pt_BR · variação de formato"]
     INJ --> FILL
     NEG["Negativos difíceis<br/>protocolos, NF, valores, datas"] --> JSONL
     FILL --> JSONL["JSONL anotado<br/>com offsets"]
@@ -185,6 +213,11 @@ decore nomes em vez de aprender o contexto.
 **Variação de formato:** o mesmo CPF aparece como `123.456.789-09`, `12345678909`,
 `123 456 789 09`, `cpf:12345678909` etc. O modelo precisa reconhecer todos.
 
+**IDs corrompidos de propósito:** ~10% dos IDs gerados têm o DV inválido (um dígito trocado, um
+dígito faltando, dois dígitos invertidos), mas continuam **rotulados com o rótulo correto** pelo
+contexto. Sem isso, o modelo poderia aprender o atalho "só é CPF se o DV fechar" e deixaria passar
+erros de digitação, que continuam sendo dado sensível.
+
 **Composição da v1:**
 
 | Item | Valor |
@@ -193,6 +226,7 @@ decore nomes em vez de aprender o contexto.
 | Fontes | ~50% LLM + placeholders · ~35% templates · ~15% corpora públicos com IDs injetados |
 | Gênero | ~50% formal · ~50% informal |
 | Negativos difíceis | ~15–20% dos exemplos (rótulo vazio, ex. `"cpf": []`) |
+| IDs corrompidos | ~10% dos IDs, com DV inválido e rótulo correto |
 
 **LLM gerador:** roda localmente via Ollama (custo zero). O modelo é escolhido num *bake-off*:
 `qwen3:8b` × `gemma3:4b` geram 20 textos cada com o mesmo prompt, e vence o português mais natural.
@@ -437,7 +471,10 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 17 | Dados regeneráveis por seed, sem DVC | Simplicidade na v1 |
 | 18 | LeNER-Br pseudonimizado (`PESSOA`/`LOCAL` → Faker) | LGPD, coerência com a regra "nenhum dado real" e evitar que o modelo decore nomes |
 | 19 | NER auxiliar da pseudonimização = checkpoint base da Fastino em zero-shot | Já é dependência; threshold baixo, porque descartar frase é barato |
-| 20 | Nenhum LLM na inferência; LLM só offline para gerar dados | Privacidade, velocidade e determinismo |
+| 20 | Nenhum LLM na inferência; LLM só offline para gerar dados | Velocidade, instalação sem GPU/Ollama e determinismo (o LLM "ensina" o GLiNER via dados — destilação) |
+| 21 | ~10% dos IDs de treino com DV inválido e rótulo correto | Evitar o atalho "só é CPF se o DV fechar" |
+| 22 | Cascata com LLM fica como experimento da v2 | Primeiro medir o GLiNER sozinho; sem baseline não há como provar ganho |
+| 23 | Fusão: bordas da regex, rótulo do modelo | Regex é exata nas bordas; só o contexto desempata IDs com o mesmo formato |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 
