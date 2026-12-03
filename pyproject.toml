@@ -1,0 +1,53 @@
+[project]
+name = "brgliner"
+version = "0.0.1"
+description = "Detecção e anonimização de dados sensíveis da burocracia brasileira (CPF, CNPJ, RG, CNH…) com regex + GLiNER2."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "João Vitor Correa Oliveira" }]
+keywords = ["ner", "pii", "gliner", "lgpd", "anonymization", "pt-br"]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Natural Language :: Portuguese (Brazilian)",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# Inferência: regex + modelo + fusão + anonimizador.
+dependencies = ["gliner2[local]>=2.2,<3"]
+
+[project.optional-dependencies]
+# Geração de dados sintéticos (fase 2).
+data = ["faker>=40", "ollama>=0.6"]
+# Treino LoRA + rastreamento de experimentos (fase 5).
+train = ["gliner2[train]>=2.2,<3", "wandb>=0.31"]
+
+[project.urls]
+Repository = "https://github.com/jvecodev/brazilian-gliner"
+
+# Ferramentas de desenvolvimento (PEP 735; não vão para o PyPI): pip install --group dev
+[dependency-groups]
+dev = ["ruff>=0.17", "pytest>=9"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/brgliner", "src/brgliner_data"]
+
+# --- Qualidade ----------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"  # mínimo suportado (requires-python)
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "gpu: precisa de GPU CUDA (não roda no CI)",
+    "model: baixa ou carrega o modelo GLiNER2 (não roda no CI)",
+]

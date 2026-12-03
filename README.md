@@ -294,8 +294,8 @@ mascara texto a mais.
 | Componente | Escolha |
 |---|---|
 | GPU | NVIDIA RTX 5050 (8 GB, Blackwell) no WSL2 |
-| Python | **3.12** (versão testada pelo `gliner2`), gerenciado pelo **uv** |
-| PyTorch | Build com **CUDA ≥ 12.8** (exigido pela arquitetura Blackwell) |
+| Python | **3.13** (o do sistema), num **venv** com **pip**. O `gliner2` é testado oficialmente até o 3.12, mas o `check_env.py` confirmou o 3.13 na prática; o pacote exige ≥ 3.12 |
+| PyTorch | Build **cu130** (CUDA 13.0) do índice oficial do PyTorch. A arquitetura Blackwell exige CUDA ≥ 12.8, e o driver atual suporta até CUDA 13.1 — por isso não usamos a build 13.2 do PyPI |
 | LLM local | **Ollama** instalado nativamente no WSL |
 | Anotação | **Label Studio** via Docker |
 | Experimentos | **Weights & Biases** |
@@ -303,26 +303,43 @@ mascara texto a mais.
 >  Com 8 GB de VRAM, **geração (Ollama) e treino não rodam ao mesmo tempo**: são fases
 > separadas do pipeline.
 
-### Setup (rascunho — será detalhado na fase 0)
+### Setup
 
 ```bash
-# 1. uv + Python 3.12
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv python install 3.12
+# 1. ambiente virtual
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip            # pip ≥ 25.1 entende o --group dev abaixo
 
-# 2. dependências (inferência + geração de dados + treino + testes)
-uv sync --all-extras
+# 2. PyTorch com CUDA 13.0 PRIMEIRO (sem GPU NVIDIA: troque cu130 por cpu)
+pip install torch --index-url https://download.pytorch.org/whl/cu130
 
-# 3. Ollama + modelo gerador
+# 3. o projeto em modo editável + geração de dados + treino + ferramentas (ruff, pytest)
+pip install -e ".[data,train]" --group dev
+
+# 4. conferir o ambiente (GPU, PyTorch; --model baixa o modelo base e roda um exemplo)
+python scripts/check_env.py --model
+
+# 5. Ollama + modelos do bake-off (pede senha de sudo)
 curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen3:8b
+ollama pull gemma3:4b
 
-# 4. Weights & Biases
-uv run wandb login
+# 6. Weights & Biases (o próprio comando mostra o link para gerar a API key)
+wandb login
 
-# 5. Label Studio (só na fase 3)
+# 7. Label Studio (só na fase 3)
 docker run -it -p 8080:8080 -v $(pwd)/data/labelstudio:/label-studio/data heartexlabs/label-studio:latest
 ```
+
+**Por que o PyTorch é instalado antes, separado?** O `pyproject.toml` só diz que o projeto
+precisa de `torch`, não *qual build*. Se o pip resolver sozinho, ele baixa a build padrão do PyPI
+(compilada para CUDA 13.2, mais nova que o driver). Instalando antes, a partir do índice do
+PyTorch, o pip vê que o `torch` já está satisfeito e não o substitui.
+
+**Extras e grupos:** `.[data,train]` são *extras* do pacote (também existem no PyPI:
+`pip install brgliner[data]`). `--group dev` é um *grupo de dependências* (PEP 735): ferramentas
+de desenvolvimento que não vão para o PyPI.
 
 ##  Estrutura do repositório
 
@@ -345,6 +362,7 @@ brazilian-gliner/
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
 ├── docs/                    # ADRs e diagramas
 ├── tests/
+├── scripts/                 # utilitários (ex.: check_env.py)
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -359,7 +377,7 @@ brazilian-gliner/
 
 ##  Qualidade, CI e releases
 
-- **Lint e formatação:** `ruff` (rodado no editor ou com `uv run ruff check --fix`). **Sem
+- **Lint e formatação:** `ruff` (rodado no editor ou com `ruff check --fix`). **Sem
   pre-commit.**
 - **Testes:** `pytest`, com foco nos validadores, geradores, fusão e anonimizador. Testes que
   precisam de GPU ou do modelo levam os marcadores `@pytest.mark.gpu` / `@pytest.mark.model` e
@@ -382,15 +400,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --extra test
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest -m "not gpu and not model"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install --upgrade pip
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu   # sem GPU no CI
+      - run: pip install -e . --group dev
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -m "not gpu and not model"
 ```
 
 **`release.yml` — publicação no PyPI.** Ao criar uma tag `vX.Y.Z`, o workflow builda o pacote com
-`uv build` e o publica no PyPI via **trusted publishing** (OIDC). Não há token guardado no
+`python -m build` e o publica no PyPI via **trusted publishing** (OIDC). Não há token guardado no
 repositório:
 
 ```yaml
@@ -407,8 +430,10 @@ jobs:
       id-token: write          # necessário para o trusted publishing
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install build && python -m build   # gera dist/*.whl e dist/*.tar.gz
       - uses: pypa/gh-action-pypi-publish@release/v1
 ```
 
@@ -438,7 +463,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 
 ##  Roadmap
 
-- [ ] **Fase 0 — Setup:** uv, Python 3.12, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
+- [x] **Fase 0 — Setup:** venv + pip, Python 3.13, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
 - [ ] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
 - [ ] **Fase 2 — Dados sintéticos:** geradores, templates, bake-off do LLM, pipeline com placeholders, negativos difíceis
 - [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar)
@@ -467,7 +492,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 13 | LLM local via Ollama, com placeholders | Custo zero; IDs válidos e offsets exatos |
 | 14 | Rótulo pelo contexto, não pelo checksum | Erros de digitação continuam sendo dado sensível |
 | 15 | Teste manual com fontes distintas do treino | Evitar vazamento treino → teste |
-| 16 | uv + Python 3.12 + ruff + pytest + GH Actions, sem pre-commit | Ferramental simples; CI e release automatizados |
+| 16 | venv + pip + Python 3.13 + ruff + pytest + GH Actions, sem pre-commit | Ferramental padrão do Python, sem ferramentas extras; CI e release automatizados |
 | 17 | Dados regeneráveis por seed, sem DVC | Simplicidade na v1 |
 | 18 | LeNER-Br pseudonimizado (`PESSOA`/`LOCAL` → Faker) | LGPD, coerência com a regra "nenhum dado real" e evitar que o modelo decore nomes |
 | 19 | NER auxiliar da pseudonimização = checkpoint base da Fastino em zero-shot | Já é dependência; threshold baixo, porque descartar frase é barato |

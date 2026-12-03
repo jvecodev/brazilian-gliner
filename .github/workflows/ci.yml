@@ -1,0 +1,29 @@
+  name: CI
+
+  on:
+    push:
+      branches: [main]
+    pull_request:
+
+  jobs:
+    check:
+      runs-on: ubuntu-latest  # máquina grátis, só CPU
+      steps:
+        - uses: actions/checkout@v4
+
+        - uses: actions/setup-python@v5
+          with:
+            python-version: "3.13"
+            cache: pip  # reaproveita downloads entre execuções
+
+        # PyTorch CPU primeiro (download pequeno; a máquina do CI não tem GPU),
+        # depois o pacote em modo editável + ferramentas de desenvolvimento (ruff, pytest).
+        - run: pip install --upgrade pip
+        - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+        - run: pip install -e . --group dev
+
+        - run: ruff check .
+        - run: ruff format --check .
+
+        # Testes que precisam de GPU ou do modelo rodam só localmente.
+        - run: pytest -m "not gpu and not model"
