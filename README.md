@@ -348,7 +348,9 @@ brazilian-gliner/
 ├── src/
 │   ├── brgliner/            # pacote público (pip install brgliner)
 │   │   ├── validators/      # DV de CPF, CNPJ, CNH, PIS, título, CNS, CNJ, RENAVAM…
-│   │   ├── regex/           # detectores por formato
+│   │   ├── patterns.py      # camada de regex: candidatos por formato + DV de cada rótulo
+│   │   ├── regex_only.py    # baseline 1: só regex + DV (python -m brgliner.regex_only "…")
+│   │   ├── spans.py         # Span: o formato de saída comum a todas as camadas
 │   │   ├── model/           # wrapper do GLiNER2
 │   │   ├── fusion/          # regras de fusão regex + modelo
 │   │   └── anonymize/       # tag / mask / fake
@@ -464,7 +466,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 ##  Roadmap
 
 - [x] **Fase 0 — Setup:** venv + pip, Python 3.13, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
-- [ ] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
+- [x] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
 - [ ] **Fase 2 — Dados sintéticos:** geradores, templates, bake-off do LLM, pipeline com placeholders, negativos difíceis
 - [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar)
 - [ ] **Fase 4 — Baselines zero-shot:** benchmark de regex, Fastino PII, gliner2.5-multi e urchade
@@ -500,6 +502,8 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 21 | ~10% dos IDs de treino com DV inválido e rótulo correto | Evitar o atalho "só é CPF se o DV fechar" |
 | 22 | Cascata com LLM fica como experimento da v2 | Primeiro medir o GLiNER sozinho; sem baseline não há como provar ganho |
 | 23 | Fusão: bordas da regex, rótulo do modelo | Regex é exata nas bordas; só o contexto desempata IDs com o mesmo formato |
+| 24 | DV da CNH pelo algoritmo da comunidade; título de eleitor sem a exceção SP/MG | A CNH não tem especificação oficial pública, e a exceção do título não está na Res. TSE 23.659/2021; o que importa é gerador e validador usarem a mesma regra (conferida com a `validate-docbr`) |
+| 25 | A regex devolve *candidatos* (todos os rótulos cujo formato casa, com o DV de cada), inclusive com DV inválido | Um mesmo número pode passar em vários DVs (ex.: `12345678900` é CNH, PIS e RENAVAM válidos); quem decide é o contexto |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 
