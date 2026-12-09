@@ -76,7 +76,7 @@ backbone é multilíngue).
 | `pis` | PIS / PASEP / NIT | `123.45678.90-1` | DV |
 | `titulo_eleitor` | Título de eleitor | 12 dígitos | DV + código da UF |
 | `cns` | Cartão Nacional de Saúde (SUS) | 15 dígitos | módulo 11 |
-| `processo_cnj` | Número único de processo judicial | `NNNNNNN-DD.AAAA.J.TR.OOOO` | DV módulo 97 |
+| `processo_cnj` | Número único de processo judicial — **só regex** (decisão 26) | `NNNNNNN-DD.AAAA.J.TR.OOOO` | DV módulo 97 |
 | `oab` | Inscrição na OAB | `OAB/SP 123.456` | — |
 | `placa` | Placa de veículo | `ABC-1234` (antiga) / `ABC1D23` (Mercosul) | formato |
 | `renavam` | Registro do veículo | 11 dígitos | DV |
@@ -203,8 +203,12 @@ flowchart TD
 ```
 
 **Corpora públicos (LeNER-Br):** são decisões judiciais reais, com nomes de pessoas reais. Antes
-de entrar no pipeline, todo span anotado como `PESSOA` ou `LOCAL` é trocado por um valor do Faker
-pt_BR, e frases com nomes que o corpus não anotou são descartadas. Esses nomes são procurados
+de entrar no pipeline, todo span `PESSOA` vira `{PERSON_k}` (o mesmo nome vira o mesmo `k`) e é
+preenchido pelos nossos geradores; `LOCAL` vira `{ADDRESS_k}` se for logradouro, senão uma cidade
+qualquer; números de processo reais viram `{PROCESSO_CNJ_k}`. Em ~70% das frases com pessoa
+injetamos um documento logo depois do primeiro nome (", inscrito no CPF sob o nº {CPF_1},"),
+exceto depois de cargos de magistrado ("Relatora", "Ministro"), que nunca vêm com documento.
+Frases com nomes que o corpus não anotou são descartadas. Esses nomes são procurados
 pelo próprio checkpoint base da Fastino em zero-shot (rótulo `person`, threshold baixo ≈ 0,3):
 na dúvida a frase é descartada, porque jogar uma frase fora é barato. Do corpus aproveitamos só a estrutura e o vocabulário jurídico. Bônus técnico: o
 LeNER-Br repete muito os mesmos nomes (ministros, desembargadores), e a troca evita que o modelo
@@ -223,18 +227,83 @@ erros de digitação, que continuam sendo dado sensível.
 | Item | Valor |
 |---|---|
 | Tamanho | ~6.000 exemplos de treino + ~600 de validação |
-| Fontes | ~50% LLM + placeholders · ~35% templates · ~15% corpora públicos com IDs injetados |
+| Fontes | 42% LLM · 28% templates · 15% LeNER-Br · 8% LLM negativo · 7% templates negativos |
 | Gênero | ~50% formal · ~50% informal |
 | Negativos difíceis | ~15–20% dos exemplos (rótulo vazio, ex. `"cpf": []`) |
 | IDs corrompidos | ~10% dos IDs, com DV inválido e rótulo correto |
 
-**LLM gerador:** roda localmente via Ollama (custo zero). O modelo é escolhido num *bake-off*:
-`qwen3:8b` × `gemma3:4b` geram 20 textos cada com o mesmo prompt, e vence o português mais natural.
+**LLM gerador:** roda localmente via Ollama (custo zero). O modelo foi escolhido num *bake-off*:
+`qwen3:8b` × `gemma3:4b` geraram 20 textos cada com o mesmo prompt
+(`python scripts/bakeoff.py` → `data/bakeoff/relatorio.md`).
 
-**Formato (GLiNER2):**
+| Modelo | Aprovados nas checagens | Leitura humana | Papel |
+|---|---|---|---|
+| `gemma3:4b` | 15/20 | português mais natural, sobretudo no informal | **gera o treino** |
+| `qwen3:8b` | 19/20 | mais robótico; às vezes sem sentido ou com nome escrito por extenso | **gera o teste** (fase 3) |
+
+Usar LLMs diferentes no treino e no teste impede que o modelo tire nota alta por ter decorado os
+vícios de escrita de um LLM (ex.: o qwen adora "inscrito no CPF sob o número…"). Os defeitos do qwen
+são inofensivos no teste, porque cada texto dele é revisado à mão no Label Studio.
+
+Para ver o caminho completo de um exemplo (prompt → placeholders → valores → JSONL):
+`python scripts/demo_pipeline.py --model gemma3:4b --genre 10`.
+
+**Controle de qualidade dos textos do LLM** (`brgliner_data/quality.py`). O texto é descartado se:
+
+- usa um placeholder que não existe (`{NOME_DA_MAE}`) ou malformado (`{CPF_N}`). Antes disso,
+  placeholders claramente não sensíveis (`{DATA_1}`, `{VALOR_1}`, `{CIDADE_1}`) são resgatados e
+  viram texto comum;
+- escreve um dado por extenso (a própria camada de regex procura CPFs, telefones, e-mails… no texto);
+- cola o valor numa palavra (`CPF{CPF_1}`) ou gera um span com mais de 8 palavras, casos que a
+  `gliner2` descartaria em silêncio no treino.
+
+Não usar todos os rótulos pedidos no prompt é só um aviso: o balanço entre rótulos é feito na
+montagem do dataset.
+
+Depois de preenchido, todo texto do LLM e do LeNER-Br passa pelo **filtro de nomes vazados**
+(`name_filter.py`): o checkpoint base da Fastino procura `person` com threshold 0,3, e qualquer nome
+que não caia dentro de um span nosso descarta o texto. Para o threshold baixo não descartar demais,
+ignoramos detecções sem letra maiúscula, com dígito ou que são só um papel ("Atendente", "Cliente").
+
+**Negativos difíceis:** números que parecem documento mas não são pessoais (protocolo, pedido, NF,
+chave de NF-e, rastreio, boleto, CNAE, processo SEI…) têm placeholders próprios (`{PEDIDO_1}`,
+`{PROTOCOLO_1}`, em `negatives.py`). O `fill()` os preenche **sem criar span**: o modelo vê
+"Pedido 7783-533740" ao lado de um CPF e aprende que só um dos dois é dado pessoal. Eles aparecem
+em textos positivos e em textos 100% negativos (prompt próprio para o LLM, formulários e frases).
+
+**Templates escritos à mão** (`templates.py`): qualificação jurídica ("FULANO, brasileiro, casado,
+portador do RG…"), formulários ("Nome: … / CPF: …", com variações do nome do campo) e frases curtas
+formais e informais, inclusive com contexto implícito ("o documento do carro tá aqui: renavam…").
+Concordância de gênero: `brasileir[o|a]` vira "brasileiro" ou "brasileira" conforme o gênero
+sorteado, e o mesmo gênero vai para o nome gerado. Nos textos do LLM e do LeNER-Br, o gênero do
+nome vem da palavra anterior ("da", "a Sra.", "Relatora").
+
+**Montagem do dataset** (`dataset.py` + `scripts/build_dataset.py`):
+
+```bash
+python scripts/build_dataset.py --train 40 --val 10 --out data/synthetic-teste  # ensaio, ~3 min
+python scripts/build_dataset.py                                                  # completo, ~6 h
+```
+
+Cada fonte gera até atingir sua meta de exemplos aprovados. Nos textos do LLM, os rótulos pedidos
+são sorteados com peso maior para os que apareceram menos até agora (balanço entre rótulos). Toda
+tentativa, aprovada ou não, vai para `data/synthetic/cache/<fonte>.jsonl`, com uma seed própria
+derivada de (seed, fonte, nº da tentativa): pode interromper com Ctrl+C e rodar de novo, que
+continua de onde parou e o resultado é o mesmo de uma rodada direta. No fim saem `train.jsonl`,
+`val.jsonl` (90/10, embaralhados com a seed) e `stats.json` (exemplos por rótulo e por fonte,
+negativos, IDs corrompidos e motivos de descarte), e os dois JSONL passam pelo
+`TrainingDataset.validate()` da `gliner2`. No ensaio, ~50% dos textos do gemma são aprovados; o
+motivo nº 1 de descarte é placeholder inventado (`{PRAZO_1}`, `{DEVEDOR_1}`…).
+
+**Formato (GLiNER2):** as entidades vão com **offsets** (`start`/`end`), e não só com o texto, para
+não haver dúvida quando o mesmo valor aparece duas vezes. Todo rótulo do modelo aparece em toda
+linha, mesmo vazio: `"cnh": []` ensina "procurei cnh e não tem".
 
 ```json
-{"input": "Eu, Maria Souza, CPF 123.456.789-09…", "output": {"entities": {"person": ["Maria Souza"], "cpf": ["123.456.789-09"], "cnh": []}}}
+{"input": "Eu, Maria Souza, CPF 123.456.789-09…",
+ "output": {"entities": {"person": [{"text": "Maria Souza", "start": 4, "end": 15}],
+                         "cpf": [{"text": "123.456.789-09", "start": 21, "end": 35}],
+                         "cnh": [], "…": []}}}
 ```
 
 **Reprodutibilidade:** os dados não vão para o git (`data/` é ignorado). Todo dataset é
@@ -284,7 +353,8 @@ mascara texto a mais.
 
 **Conjunto de teste manual (~300 exemplos):**
 
-- gerado com **prompts, templates e LLM diferentes** dos do treino, para evitar vazamento;
+- gerado com **prompts, templates e LLM diferentes** dos do treino (o `qwen3:8b`; o treino usa o
+  `gemma3:4b`), para evitar vazamento;
 - inclui ~50 textos escritos à mão;
 - todos revisados e corrigidos no **Label Studio**;
 - montado **antes** do treino, para não enviesar.
@@ -355,16 +425,22 @@ brazilian-gliner/
 │   │   ├── fusion/          # regras de fusão regex + modelo
 │   │   └── anonymize/       # tag / mask / fake
 │   └── brgliner_data/       # geração de dados (extra [data])
-│       ├── generators/      # IDs válidos, Faker pt_BR, variação de formato
-│       ├── templates/       # frases-modelo por gênero
-│       ├── llm/             # cliente Ollama + prompts
-│       └── corpora/         # adaptadores de corpora públicos
+│       ├── generators.py    # valores por rótulo: DV válido/corrompido, Faker pt_BR, variação de formato
+│       ├── placeholders.py  # "{CPF_1}" → valor + offsets
+│       ├── records.py       # formato JSONL da gliner2 + checagem de fronteira de palavra
+│       ├── negatives.py     # números não pessoais (protocolo, pedido, NF…): valor sem span
+│       ├── llm.py           # prompts por gênero (positivos e negativos) + cliente Ollama
+│       ├── quality.py       # checagens que aprovam ou descartam um texto do LLM
+│       ├── templates.py     # qualificação, formulários e frases escritos à mão
+│       ├── name_filter.py   # descarta textos com nome de pessoa sem rótulo (Fastino zero-shot)
+│       ├── dataset.py       # montagem: fontes, metas, cache retomável, train/val, stats
+│       └── corpora/         # adaptadores de corpora públicos (lener.py)
 ├── training/                # configs LoRA + script de treino
 ├── eval/                    # benchmark, baselines, relatórios
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
 ├── docs/                    # ADRs e diagramas
 ├── tests/
-├── scripts/                 # utilitários (ex.: check_env.py)
+├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -467,7 +543,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 
 - [x] **Fase 0 — Setup:** venv + pip, Python 3.13, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
 - [x] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
-- [ ] **Fase 2 — Dados sintéticos:** geradores, templates, bake-off do LLM, pipeline com placeholders, negativos difíceis
+- [ ] **Fase 2 — Dados sintéticos:** geradores ✓, placeholders + formato ✓, bake-off do LLM ✓ (gemma → treino, qwen → teste), templates ✓, filtro de nomes vazados ✓, negativos difíceis ✓, LeNER-Br ✓, script de montagem ✓ · falta rodar a geração completa (~6 h)
 - [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar)
 - [ ] **Fase 4 — Baselines zero-shot:** benchmark de regex, Fastino PII, gliner2.5-multi e urchade
 - [ ] **Fase 5 — Fine-tuning LoRA:** treino local, acompanhado no W&B
@@ -504,6 +580,13 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 23 | Fusão: bordas da regex, rótulo do modelo | Regex é exata nas bordas; só o contexto desempata IDs com o mesmo formato |
 | 24 | DV da CNH pelo algoritmo da comunidade; título de eleitor sem a exceção SP/MG | A CNH não tem especificação oficial pública, e a exceção do título não está na Res. TSE 23.659/2021; o que importa é gerador e validador usarem a mesma regra (conferida com a `validate-docbr`) |
 | 25 | A regex devolve *candidatos* (todos os rótulos cujo formato casa, com o DV de cada), inclusive com DV inválido | Um mesmo número pode passar em vários DVs (ex.: `12345678900` é CNH, PIS e RENAVAM válidos); quem decide é o contexto |
+| 26 | `processo_cnj` fica só com a regex (fora do treino do modelo) | Formatado, ocupa 9 palavras e o modelo base só prevê spans de até 8; o formato é único e o DV módulo 97 é forte |
+| 27 | Entidades de treino com offsets, todos os rótulos em toda linha | Sem ambiguidade quando um valor se repete; rótulo vazio é sinal negativo explícito |
+| 28 | Texto do LLM com dado escrito por extenso ou placeholder inventado é descartado | Um valor sem rótulo ensinaria o modelo a ignorá-lo; gerar outro texto é barato |
+| 29 | `gemma3:4b` gera o treino; `qwen3:8b` gera o teste | Português mais natural onde não há revisão humana; LLM diferente no teste evita nota inflada por vícios de escrita; os erros do qwen são filtrados na revisão manual |
+| 30 | Negativos difíceis como placeholders sem span (`{PEDIDO_1}`) | O mesmo mecanismo dos positivos: o LLM decide onde o número cabe, nós geramos o valor; o modelo aprende o contraste "pedido × CPF" no mesmo texto |
+| 31 | Filtro de nomes ignora detecções sem maiúscula, com dígito ou só de papel | O threshold baixo (0,3) marcava "atendente", "cliente" e códigos de rastreio; o custo aceito é deixar passar um "joão" em minúsculas |
+| 32 | Montagem com cache por tentativa e seed derivada de (seed, fonte, nº) | A geração leva horas: interromper e retomar não muda o resultado, e o cache guarda os motivos de descarte para análise |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

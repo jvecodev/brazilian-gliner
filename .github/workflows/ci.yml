@@ -20,10 +20,11 @@
         # depois o pacote em modo editável + ferramentas de desenvolvimento (ruff, pytest).
         - run: pip install --upgrade pip
         - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-        - run: pip install -e . --group dev
+        - run: pip install -e ".[data]" --group dev  # [data]: Faker, usado nos testes dos geradores
 
         - run: ruff check .
         - run: ruff format --check .
 
         # Testes que precisam de GPU ou do modelo rodam só localmente.
         - run: pytest -m "not gpu and not model"
+  
