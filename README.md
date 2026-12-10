@@ -359,6 +359,33 @@ mascara texto a mais.
 - todos revisados e corrigidos no **Label Studio**;
 - montado **antes** do treino, para não enviesar.
 
+**Como o teste é montado** (`brgliner_data/testset.py`, `brgliner_data/labelstudio.py`):
+
+| Item | Treino | Teste |
+|---|---|---|
+| LLM | `gemma3:4b` | `qwen3:8b` |
+| Gêneros de texto | `llm.GENRES` | `testset.TEST_GENRES` (nenhum em comum) |
+| Prompt | regras numeradas | outra redação e estrutura |
+| Seeds dos valores | `<seed>:<fonte>:<i>` | `teste:<seed>:<tipo>:<i>` (nenhum CPF repetido) |
+| Nome escrito por extenso | descarta o texto | vira sugestão para a revisão (texto real tem nome solto) |
+| Rótulos | os 18 do modelo | os 19, inclusive `processo_cnj` (avalia o pipeline inteiro) |
+| Revisão | automática | humana, um por um |
+
+Os rótulos pedidos ao qwen começam sempre pelo menos visto até agora, para cada um dos 19 aparecer
+em pelo menos ~12 textos: com 5 textos, um erro derruba o recall em 20 pontos. Textos com muitas
+sequências de 8 palavras em comum com o `train.jsonl` são descartados (contaminação).
+
+```bash
+python scripts/build_test.py      # ~270 textos do qwen + data/test/manual.txt → tarefas pré-anotadas
+# revisão no Label Studio → Export → JSON
+python scripts/import_test.py data/test/labelstudio/export.json   # → data/test/test.jsonl
+```
+
+A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
+Fastino em zero-shot; na revisão, você confere, corrige e completa. O Label Studio conta posições
+em UTF-16 (JavaScript), e o Python em code points: um emoji desalinharia todos os spans seguintes,
+por isso os offsets são convertidos na ida e na volta.
+
 ##  Infraestrutura e ambiente
 
 | Componente | Escolha |
@@ -434,13 +461,15 @@ brazilian-gliner/
 │       ├── templates.py     # qualificação, formulários e frases escritos à mão
 │       ├── name_filter.py   # descarta textos com nome de pessoa sem rótulo (Fastino zero-shot)
 │       ├── dataset.py       # montagem: fontes, metas, cache retomável, train/val, stats
+│       ├── testset.py       # conjunto de teste: gêneros/prompt próprios, qwen, textos à mão
+│       ├── labelstudio.py   # tarefas pré-anotadas ↔ export revisado (offsets UTF-16)
 │       └── corpora/         # adaptadores de corpora públicos (lener.py)
 ├── training/                # configs LoRA + script de treino
 ├── eval/                    # benchmark, baselines, relatórios
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
 ├── docs/                    # ADRs e diagramas
 ├── tests/
-├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset
+├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -543,8 +572,8 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 
 - [x] **Fase 0 — Setup:** venv + pip, Python 3.13, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
 - [x] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
-- [ ] **Fase 2 — Dados sintéticos:** geradores ✓, placeholders + formato ✓, bake-off do LLM ✓ (gemma → treino, qwen → teste), templates ✓, filtro de nomes vazados ✓, negativos difíceis ✓, LeNER-Br ✓, script de montagem ✓ · falta rodar a geração completa (~6 h)
-- [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar)
+- [x] **Fase 2 — Dados sintéticos:** geradores ✓, placeholders + formato ✓, bake-off do LLM ✓ (gemma → treino, qwen → teste), templates ✓, filtro de nomes vazados ✓, negativos difíceis ✓, LeNER-Br ✓, montagem ✓ (6.002 treino + 600 validação, 282 min)
+- [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar) · scripts ✓ (`build_test.py`, `import_test.py`), falta gerar, escrever os ~50 textos à mão e revisar
 - [ ] **Fase 4 — Baselines zero-shot:** benchmark de regex, Fastino PII, gliner2.5-multi e urchade
 - [ ] **Fase 5 — Fine-tuning LoRA:** treino local, acompanhado no W&B
 - [ ] **Fase 6 — Avaliação:** análise de erros, calibração de threshold por rótulo, comparação com os baselines
@@ -587,6 +616,10 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 30 | Negativos difíceis como placeholders sem span (`{PEDIDO_1}`) | O mesmo mecanismo dos positivos: o LLM decide onde o número cabe, nós geramos o valor; o modelo aprende o contraste "pedido × CPF" no mesmo texto |
 | 31 | Filtro de nomes ignora detecções sem maiúscula, com dígito ou só de papel | O threshold baixo (0,3) marcava "atendente", "cliente" e códigos de rastreio; o custo aceito é deixar passar um "joão" em minúsculas |
 | 32 | Montagem com cache por tentativa e seed derivada de (seed, fonte, nº) | A geração leva horas: interromper e retomar não muda o resultado, e o cache guarda os motivos de descarte para análise |
+| 33 | No teste, nome escrito por extenso vira sugestão em vez de descartar o texto | Texto de verdade tem nome solto; descartar deixaria o teste mais fácil que a vida real. A revisão humana garante o rótulo |
+| 34 | O teste anota os 19 rótulos, inclusive `processo_cnj` | Ele avalia o pipeline inteiro (regex + modelo + fusão), não só o modelo |
+| 35 | Contaminação medida por sequências de 8 palavras em comum com o treino | Barato e suficiente para pegar texto quase repetido; valores gerados nunca coincidem |
+| 36 | Label Studio num venv separado | São ~160 dependências (Django etc.) que não têm nada a ver com o pacote e poderiam conflitar com o `.venv` |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

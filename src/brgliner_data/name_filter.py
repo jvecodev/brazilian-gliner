@@ -64,20 +64,26 @@ class NameLeakFilter:
         self.model.to(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model.eval()
 
-    def leaks(self, texts: Sequence[str], spans: Sequence[Sequence[Span]]) -> list[list[str]]:
-        """Para cada texto, a lista de nomes vazados (vazia = texto aprovado)."""
+    def extract(
+        self, texts: Sequence[str], labels: Sequence[str], threshold: float | None = None
+    ) -> list[dict[str, list[dict]]]:
+        """Zero-shot do modelo base: para cada texto, {rótulo: [{text, start, end, confidence}]}."""
         import torch
 
         with torch.inference_mode():
             results = self.model.batch_extract_entities(
                 list(texts),
-                ["person"],
-                threshold=self.threshold,
+                list(labels),
+                threshold=self.threshold if threshold is None else threshold,
                 include_spans=True,
                 include_confidence=True,
                 batch_size=self.batch_size,
             )
+        return [result["entities"] for result in results]
+
+    def leaks(self, texts: Sequence[str], spans: Sequence[Sequence[Span]]) -> list[list[str]]:
+        """Para cada texto, a lista de nomes vazados (vazia = texto aprovado)."""
         return [
-            unlabeled(result["entities"].get("person", []), text_spans)
-            for result, text_spans in zip(results, spans, strict=True)
+            unlabeled(entities.get("person", []), text_spans)
+            for entities, text_spans in zip(self.extract(texts, ["person"]), spans, strict=True)
         ]
