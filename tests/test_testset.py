@@ -9,23 +9,23 @@ import pytest
 from brgliner.labels import ALL_LABELS
 from brgliner.spans import Span
 from brgliner_data import labelstudio as ls
-from brgliner_data import llm, testsetw
+from brgliner_data import llm, testset
 from brgliner_data.labelstudio import Suggestion
 
 
 def test_test_genres_differ_from_training():
     train = {g.name for g in llm.GENRES + llm.NEGATIVE_GENRES}
-    test = {g.name for g in testsetw.TEST_GENRES + testsetw.TEST_NEGATIVE_GENRES}
+    test = {g.name for g in testset.TEST_GENRES + testset.TEST_NEGATIVE_GENRES}
     assert not train & test
 
 
 def test_every_label_is_reachable():
-    assert set().union(*(g.labels for g in testsetw.TEST_GENRES)) == set(ALL_LABELS)
+    assert set().union(*(g.labels for g in testset.TEST_GENRES)) == set(ALL_LABELS)
 
 
 def test_test_prompt_is_worded_differently():
-    genre = testsetw.TEST_GENRES[0]
-    prompt = testsetw.build_test_prompt(genre, ["person", "cpf"])
+    genre = testset.TEST_GENRES[0]
+    prompt = testset.build_test_prompt(genre, ["person", "cpf"])
     assert "{PERSON_1}" in prompt and "{CPF_1}" in prompt
     train_prompt, _ = llm.build_prompt(llm.GENRES[0], __import__("random").Random(0))
     assert "Regras:" in train_prompt and "Regras:" not in prompt
@@ -79,20 +79,20 @@ def test_review_problems_are_reported():
 def test_manual_file(tmp_path):
     path = tmp_path / "manual.txt"
     path.write_text(
-        testsetw.MANUAL_HEADER + "oi, sou a {PERSON_1}, pedido {PEDIDO_1}\n---\n\n"
+        testset.MANUAL_HEADER + "oi, sou a {PERSON_1}, pedido {PEDIDO_1}\n---\n\n"
         "meu cpf é 529.982.247-25\n---\n{CPFF_1} quebrado\n",
         encoding="utf-8",
     )
-    items = testsetw.manual_items(path)
+    items = testset.manual_items(path)
     assert [item.ok for item in items] == [True, True, False]
     assert [label for _, _, label in items[0].spans] == ["person"]  # pedido não vira rótulo
 
-    pre = testsetw.suggestions(items[1], {"person": []})
+    pre = testset.suggestions(items[1], {"person": []})
     assert [(s.span.label, s.origin) for s in pre] == [("cpf", "regex")]
 
 
 def test_suggestions_prefer_generator_spans():
-    item = testsetw.Item(
+    item = testset.Item(
         "x", "qwen", "", True, text="Eu, Ana Souza, e o João", spans=[[4, 13, "person"]]
     )
     zero_shot = {
@@ -101,7 +101,7 @@ def test_suggestions_prefer_generator_spans():
             {"text": "João", "start": 19, "end": 23, "confidence": 0.6},
         ]
     }
-    pre = testsetw.suggestions(item, zero_shot)
+    pre = testset.suggestions(item, zero_shot)
     assert [(s.span.text, s.origin) for s in pre] == [("Ana Souza", "gerador"), ("João", "modelo")]
 
 
@@ -109,10 +109,10 @@ def test_overlap_with_training(tmp_path):
     train = tmp_path / "train.jsonl"
     seen = "o cliente informou que o pagamento foi feito ontem pela manhã na agência"
     train.write_text(json.dumps({"input": seen}) + "\n")
-    shingles = testsetw.train_shingles(train)
-    assert testsetw.overlap(seen, shingles) == 1.0
+    shingles = testset.train_shingles(train)
+    assert testset.overlap(seen, shingles) == 1.0
     assert (
-        testsetw.overlap("um texto totalmente novo que não tem nada a ver com nada", shingles) == 0
+        testset.overlap("um texto totalmente novo que não tem nada a ver com nada", shingles) == 0
     )
 
 
@@ -122,13 +122,13 @@ def test_builder_with_fake_llm_covers_labels(tmp_path):
         filler = "segue o texto pedido, escrito só para o teste automático, sem nenhum valor real:"
         return llm.LLMOutput(f"{filler} " + ", ".join(f"dado {m}" for m in markers) + ".", 1, 1)
 
-    builder = testsetw.TestBuilder(tmp_path, log=lambda _: None, generate=fake_llm)
+    builder = testset.TestBuilder(tmp_path, log=lambda _: None, generate=fake_llm)
     items = builder.generate("qwen", 120)
     assert len(items) == 120
     texts_per_label = Counter(label for item in items for label in {s[2] for s in item.spans})
     assert min(texts_per_label[label] for label in ALL_LABELS) >= 8  # todos os 19 aparecem
 
-    again = testsetw.TestBuilder(tmp_path, log=lambda _: None, generate=fake_llm).generate(
+    again = testset.TestBuilder(tmp_path, log=lambda _: None, generate=fake_llm).generate(
         "qwen", 120
     )
     assert [i.text for i in again] == [i.text for i in items]  # veio do cache
