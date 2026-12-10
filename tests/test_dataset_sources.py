@@ -142,3 +142,12 @@ def test_builder_is_deterministic_and_resumes(tmp_path):
         for line in (tmp_path / "a" / f"{split}.jsonl").open():
             record = json.loads(line)
             assert set(record["output"]["entities"]) == set(MODEL_LABELS)
+
+
+def test_lener_injected_documents_always_fill(generator):
+    sentence = _sentence("O/O réu/O João/B-PESSOA Silva/I-PESSOA recorreu/O da/O decisão/O "
+                         "proferida/O pelo/O juízo/O ./O")  # fmt: skip
+    for seed in range(300):
+        t = lener.to_template(sentence, random.Random(seed))
+        assert t is not None
+        fill(t.text, generator, genders=t.genders)  # não pode sobrar {UF} nem outro placeholder

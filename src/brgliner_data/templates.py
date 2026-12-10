@@ -62,6 +62,13 @@ QUALIFICATION_DOCS: dict[str, tuple[str, ...]] = {
     "phone": ("telefone {PHONE_1}", "celular {PHONE_1}", "tel. {PHONE_1}"),
 }  # fmt: skip
 
+
+def doc_phrase(doc: str, gender: str, rng: random.Random) -> str:
+    """Um jeito de citar o documento, já flexionado e com a UF sorteada ("RG nº {RG_1} SSP/MG")."""
+    phrase = inflect(rng.choice(QUALIFICATION_DOCS[doc]), gender)
+    return phrase.replace("{UF}", rng.choice(UFS))
+
+
 RESIDENCE = (
     "residente e domiciliad[o|a] na {ADDRESS_1}",
     "com endereço na {ADDRESS_1}",

@@ -167,7 +167,7 @@ class Builder:
         else:
             genre = rng.choice(llm.GENRES)
             prompt, _ = llm.build_prompt(genre, rng, self._pick_labels(genre, rng))
-        output = llm.generate(self.config.model, prompt, seed=seed)
+        output = self._generate(prompt, seed)
         self.generator.reseed(seed)
         text = llm.fill_non_sensitive(output.text, self.generator)
         if problems := template_problems(text, self.generator):
@@ -182,11 +182,25 @@ class Builder:
         return attempt
 
     def _produce(self, source: str, i: int) -> Attempt:
-        if source in ("template", "template_negativo"):
-            return self._template(i, negative=source == "template_negativo")
-        if source == "lener":
-            return self._lener_item(i)
-        return self._llm(i, negative=source == "llm_negativo")
+        # Um template com defeito reprova só aquela tentativa, em vez de derrubar a geração.
+        try:
+            if source in ("template", "template_negativo"):
+                return self._template(i, negative=source == "template_negativo")
+            if source == "lener":
+                return self._lener_item(i)
+            return self._llm(i, negative=source == "llm_negativo")
+        except TemplateError as error:
+            return Attempt(i, False, f"erro de template: {error}")
+
+    def _generate(self, prompt: str, seed: int) -> llm.LLMOutput:
+        """Chama o Ollama; se ele cair, espera e tenta de novo (até ~10 min) antes de desistir."""
+        for wait in (5, 15, 30, 60, 120, 180, 240):
+            try:
+                return llm.generate(self.config.model, prompt, seed=seed)
+            except Exception as error:  # conexão recusada, timeout, erro 500 do Ollama…
+                self.log(f"Ollama falhou ({error}); tentando de novo em {wait} s")
+                time.sleep(wait)
+        return llm.generate(self.config.model, prompt, seed=seed)
 
     # --- Execução ------------------------------------------------------------------------------
 

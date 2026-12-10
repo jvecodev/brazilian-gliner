@@ -24,7 +24,7 @@ from pathlib import Path
 from brgliner.patterns import find_candidates
 from brgliner_data.llm import CITIES
 from brgliner_data.placeholders import gender_hint
-from brgliner_data.templates import QUALIFICATION_DOCS, Template, inflect
+from brgliner_data.templates import Template, doc_phrase
 
 URL = "https://raw.githubusercontent.com/peluz/lener-br/master/leNER-Br/{split}/{split}.conll"
 SPLITS = ("train", "dev", "test")
@@ -137,7 +137,7 @@ def to_template(sentence: Sentence, rng: random.Random) -> Template | None:
         gender = gender_hint(text[:first]) or rng.choice("mf")
         genders["PERSON_1"] = gender
         docs = rng.sample(INJECT_DOCS, rng.choice((1, 1, 2)))
-        snippet = ", ".join(inflect(rng.choice(QUALIFICATION_DOCS[doc]), gender) for doc in docs)
+        snippet = ", ".join(doc_phrase(doc, gender, rng) for doc in docs)
         end = first + len("{PERSON_1}")
         text = f"{text[:end]}, {snippet},{text[end:]}".replace(",,", ",")
     family = "lener" if names else "lener negativo"
