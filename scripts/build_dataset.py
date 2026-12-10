@@ -24,7 +24,7 @@ from brgliner_data.dataset import LLM_SOURCES, SHARES, Builder, Config
 
 
 def main() -> int:
-    sys.stdout.reconfigure(line_buffering=True) 
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--train", type=int, default=6000)
     parser.add_argument("--val", type=int, default=600)
