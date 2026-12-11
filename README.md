@@ -350,12 +350,65 @@ mascara texto a mais.
 2. `fastino/gliner2-privacy-filter-PII-multi`
 3. `fastino/gliner2.5-multi-v1` (arquitetura *boundary*, mais nova)
 4. `urchade/gliner_multi_pii-v1` (já tem rótulos `cpf`/`cnpj`)
+5. **Híbrido zero-shot:** regex nos IDs brasileiros + Fastino nos genéricos — a arquitetura final
+   sem treino, e por isso a régua de verdade do fine-tuning
 
-**Conjunto de teste manual (~300 exemplos):**
+**Resultado dos baselines** (teste congelado, threshold 0,5, F1 exato em %):
+
+| Baseline | IDs BR | Genéricos | Todos | Vazamento |
+|---|---|---|---|---|
+| Só regex + DV | 95,0 | 45,7 | 76,3 | 36,1 |
+| Fastino PII (descrições) | 67,8 | 87,8 | 78,2 | 10,7 |
+| Fastino PII (nomes dos rótulos) | 63,8 | 85,2 | 74,8 | 9,4 |
+| gliner2.5-multi (descrições) | 48,0 | 80,6 | 62,5 | 15,6 |
+| urchade PII (nomes dos rótulos) | 72,5 | 83,6 | 78,5 | 11,8 |
+| **Híbrido: regex + Fastino (descrições)** | **95,0** | **92,9** | **93,9** | **5,1** |
+
+*Vazamento* = % das entidades sem nenhuma previsão em cima (de qualquer rótulo): o dado que
+escaparia da anonimização. O relatório completo (por rótulo, exato × parcial, vários thresholds)
+fica em `data/eval/baselines.md`.
+
+O que os números dizem:
+
+- **Nenhum modelo sozinho chega perto da regex nos IDs** (≤ 72,5 contra 95,0), e a regex não
+  enxerga nome, endereço nem data de nascimento. As duas peças se completam: é a decisão 5 em
+  números.
+- **O híbrido já vaza só 5%.** O que sobra é justamente o que depende de **contexto**: `address`
+  (23 perdidos, como "Avenida Castro Alves, 4136"), `chave_pix` (13: um CPF, e-mail ou telefone
+  usado como chave — a regex acerta o formato, mas não o papel), `rg` (10: sem DV e com formatos
+  variados), `conta_bancaria` (9) e `person` (13). É aí que o fine-tuning precisa ganhar.
+- **Descrições em inglês ajudam o Fastino e o gliner2.5, mas atrapalham o urchade** (o `person`
+  cai de 97% para 16% com "person name"). O nome do rótulo importa — e deve ser o mesmo no treino
+  e na inferência.
+- **O threshold mexe pouco** (F1 do Fastino entre 77 e 78 de 0,3 a 0,7). Ele é calibrado na
+  validação, na fase 6, nunca no teste.
+- A regex foi escrita conhecendo os formatos dos geradores, e os valores do teste vêm deles (menos
+  nos 46 textos à mão): nos textos à mão, o recall dela nos IDs cai de 92% para 85%. A nota da
+  regex é um teto otimista.
+
+```bash
+python scripts/predict_baseline.py regex
+python scripts/predict_baseline.py fastino --prompts descricao     # e --prompts rotulo
+python scripts/predict_baseline.py gliner25 --prompts descricao
+~/.venvs/gliner-v1/bin/python scripts/predict_baseline.py urchade --prompts rotulo
+python scripts/report_baselines.py                                 # → data/eval/baselines.md
+```
+
+O `urchade` usa a biblioteca `gliner` (v1), que rebaixaria o `transformers` do projeto; ele roda
+num venv próprio, com o PyTorch de CPU (300 textos levam ~1 min):
+
+```bash
+python3 -m venv ~/.venvs/gliner-v1
+~/.venvs/gliner-v1/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+~/.venvs/gliner-v1/bin/pip install gliner sentencepiece protobuf
+~/.venvs/gliner-v1/bin/pip install --no-deps -e .
+```
+
+**Conjunto de teste manual (300 exemplos):**
 
 - gerado com **prompts, templates e LLM diferentes** dos do treino (o `qwen3:8b`; o treino usa o
   `gemma3:4b`), para evitar vazamento;
-- inclui ~50 textos escritos à mão;
+- inclui 46 textos escritos à mão;
 - todos revisados e corrigidos no **Label Studio**;
 - montado **antes** do treino, para não enviesar.
 
@@ -380,6 +433,15 @@ python scripts/build_test.py      # ~270 textos do qwen + data/test/manual.txt �
 # revisão no Label Studio → Export → JSON
 python scripts/import_test.py data/test/labelstudio/export.json   # → data/test/test.jsonl
 ```
+
+**Resultado da revisão:** 316 textos revisados (270 do qwen + 46 escritos à mão), 16 descartados
+(o qwen pôs um placeholder no lugar errado e a frase ficou sem sentido, como CEP no lugar de valor
+em reais) → **300 exemplos, 52 sem nenhum dado pessoal**. O rótulo com menos textos é o `pis` (21).
+A revisão apagou sobretudo `person` falsos do modelo ("pai", "cliente") e `birth_date` em datas que
+não eram de nascimento, e trocou `cpf`/`chave_pix`/`email` conforme o contexto.
+
+**O teste está congelado** (`data/test/test.jsonl`, sha256 `6074e651…cb1903`): não muda mais e
+nenhum texto dele é usado para ajustar prompt, limiar ou treino — senão a nota deixa de valer.
 
 As regras de marcação de cada rótulo estão no [guia de anotação](docs/guia_anotacao.md). A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
 Fastino em zero-shot; na revisão, você confere, corrige e completa. O Label Studio conta posições
@@ -463,13 +525,14 @@ brazilian-gliner/
 │       ├── dataset.py       # montagem: fontes, metas, cache retomável, train/val, stats
 │       ├── testset.py       # conjunto de teste: gêneros/prompt próprios, qwen, textos à mão
 │       ├── labelstudio.py   # tarefas pré-anotadas ↔ export revisado (offsets UTF-16)
+│       ├── evaluation.py    # métricas no teste: exato, parcial, vazamento; híbrido zero-shot
 │       └── corpora/         # adaptadores de corpora públicos (lener.py)
 ├── training/                # configs LoRA + script de treino
-├── eval/                    # benchmark, baselines, relatórios
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
 ├── docs/                    # guia de anotação, ADRs e diagramas
 ├── tests/
-├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test
+├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test,
+│                            # predict_baseline, report_baselines
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -573,8 +636,8 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 - [x] **Fase 0 — Setup:** venv + pip, Python 3.13, PyTorch + CUDA, Ollama, W&B, CI (`ci.yml`)
 - [x] **Fase 1 — Validadores e regex:** DV de todos os IDs, detectores por formato → **baseline 1**
 - [x] **Fase 2 — Dados sintéticos:** geradores ✓, placeholders + formato ✓, bake-off do LLM ✓ (gemma → treino, qwen → teste), templates ✓, filtro de nomes vazados ✓, negativos difíceis ✓, LeNER-Br ✓, montagem ✓ (6.002 treino + 600 validação, 282 min)
-- [ ] **Fase 3 — Teste manual:** ~300 exemplos revisados no Label Studio (**antes** de treinar) · scripts ✓ (`build_test.py`, `import_test.py`), falta gerar, escrever os ~50 textos à mão e revisar
-- [ ] **Fase 4 — Baselines zero-shot:** benchmark de regex, Fastino PII, gliner2.5-multi e urchade
+- [x] **Fase 3 — Teste manual:** 300 exemplos revisados no Label Studio (**antes** de treinar) · 270 do qwen + 46 à mão, 16 descartados na revisão · congelado em 11/12/2026
+- [x] **Fase 4 — Baselines zero-shot:** regex, Fastino PII, gliner2.5-multi, urchade e híbrido regex + Fastino · a régua é o híbrido: F1 93,9, vazamento 5,1%
 - [ ] **Fase 5 — Fine-tuning LoRA:** treino local, acompanhado no W&B
 - [ ] **Fase 6 — Avaliação:** análise de erros, calibração de threshold por rótulo, comparação com os baselines
 - [ ] **Fase 7 — Pacote:** fusão + anonimizador + API pública do `brgliner`
@@ -620,6 +683,12 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 34 | O teste anota os 19 rótulos, inclusive `processo_cnj` | Ele avalia o pipeline inteiro (regex + modelo + fusão), não só o modelo |
 | 35 | Contaminação medida por sequências de 8 palavras em comum com o treino | Barato e suficiente para pegar texto quase repetido; valores gerados nunca coincidem |
 | 36 | Label Studio num venv separado | São ~160 dependências (Django etc.) que não têm nada a ver com o pacote e poderiam conflitar com o `.venv` |
+| 37 | Texto do teste com placeholder absurdo é descartado, não só desrotulado | "R$ 72294221,00" tem cara de CEP: manter sem rótulo puniria o modelo numa situação que não existe no mundo real |
+| 38 | Teste congelado com hash sha256 | `data/` fica fora do git; o hash permite conferir que a régua não mudou entre os experimentos |
+| 39 | Previsões gravadas com threshold baixo (0,1); o threshold é aplicado no relatório | Um passe na GPU serve para comparar vários thresholds; o teste só mostra a tendência, a escolha é na validação |
+| 40 | Três métricas: exata, parcial e vazamento | Exata é a oficial; parcial separa erro de borda de erro de detecção; vazamento é o que importa para anonimizar (CPF marcado como `cnh` ainda é mascarado) |
+| 41 | O híbrido regex + Fastino zero-shot é a régua principal do fine-tuning | É a arquitetura final sem treino; se o modelo treinado não o superar, bastaria juntar as peças prontas. Só o checkpoint base entra, escolhido antes de ver os números |
+| 42 | `urchade` num venv próprio, com PyTorch de CPU | A `gliner` v1 exige `transformers<5.23`; o projeto usa 5.25. CPU basta para 300 textos e evita baixar outra build CUDA |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 
