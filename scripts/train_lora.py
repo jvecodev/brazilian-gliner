@@ -1,7 +1,7 @@
 """Fase 5: fine-tuning LoRA do checkpoint base da Fastino com o dataset sintético da fase 2.
 
 Uso (com o .venv ativado):
-    python scripts/train_lora.py --name smoke --max-steps 40 --eval-steps 20 --val-limit 100
+    python scripts/train_lora.py --name smoke --max-steps 20 --eval-steps 10 --val-limit 50
     python scripts/train_lora.py --name v1                     # treino completo
     python scripts/train_lora.py --name v1 --wandb             # + Weights & Biases (wandb login)
 
@@ -45,8 +45,10 @@ def main() -> None:
     parser.add_argument("--prompts", choices=["rotulo", "descricao"], default="descricao")
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--max-steps", type=int, default=-1, help="-1 = definido pelas épocas")
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--grad-accum", type=int, default=1)
+    # Lote 4 × acumulação 2 = lote efetivo 8. Lote 8 direto passa dos 8 GB da RTX 5050: o driver do
+    # Windows não dá erro, transborda para a RAM e cada passo fica ~200× mais lento (0,2 s → 40 s).
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--grad-accum", type=int, default=2)
     parser.add_argument("--lr", type=float, default=5e-4, help="LR dos pesos LoRA")
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--eval-steps", type=int, default=250)

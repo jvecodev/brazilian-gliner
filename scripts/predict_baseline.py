@@ -10,6 +10,9 @@ O `urchade` usa a biblioteca `gliner` (v1), que rebaixaria o `transformers` do p
 num venv só dele (ver README, "Avaliação"):
     ~/.venvs/gliner-v1/bin/python scripts/predict_baseline.py urchade --prompts descricao
 
+Fase 5, o modelo treinado (adapter LoRA; o prompt é lido do resumo.json do treino):
+    python scripts/predict_baseline.py lora --adapter data/runs/v1/best
+
 Grava data/eval/preds/<baseline>-<prompts>.jsonl com threshold baixo (0,1); o threshold de
 verdade é aplicado no `report_baselines.py`. Nada aqui ajusta nada: o teste só é lido.
 """
@@ -17,11 +20,12 @@ verdade é aplicado no `report_baselines.py`. Nada aqui ajusta nada: o teste só
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
-from brgliner.labels import ALL_LABELS
+from brgliner.labels import ALL_LABELS, MODEL_LABELS
 from brgliner.spans import Span
 from brgliner_data.evaluation import DESCRIPTIONS, Example, load_gold, write_predictions
 
@@ -46,16 +50,22 @@ def run_regex(examples: list[Example]) -> dict[str, list[Span]]:
     return {ex.uid: detect(ex.text) for ex in examples}
 
 
-def run_gliner2(examples: list[Example], model_name: str, prompts: str, batch_size: int):
+def run_gliner2(
+    examples: list[Example],
+    model_name: str,
+    prompts: str,
+    batch_size: int,
+    labels: tuple[str, ...] = ALL_LABELS,
+):
     import torch
     from gliner2 import AutoExtractor
+
+    from brgliner_data.finetune import entity_types as schema
 
     model = AutoExtractor.from_pretrained(model_name)
     model.to("cuda" if torch.cuda.is_available() else "cpu").eval()
     # gliner2 aceita {rótulo: descrição}: o nome continua o nosso e a descrição dá o contexto.
-    entity_types = (
-        list(ALL_LABELS) if prompts == "rotulo" else {lab: DESCRIPTIONS[lab] for lab in ALL_LABELS}
-    )
+    entity_types = schema(prompts, labels)
     with torch.inference_mode():
         results = model.batch_extract_entities(
             [ex.text for ex in examples],
@@ -98,7 +108,8 @@ def run_gliner_v1(examples: list[Example], model_name: str, prompts: str):
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("baseline", choices=["regex", *MODELS])
+    parser.add_argument("baseline", choices=["regex", *MODELS, "lora"])
+    parser.add_argument("--adapter", type=Path, help="pasta do adapter (só para `lora`)")
     parser.add_argument("--prompts", choices=["rotulo", "descricao"], default="descricao")
     parser.add_argument("--test", type=Path, default=Path("data/test/test.jsonl"))
     parser.add_argument("--out-dir", type=Path, default=Path("data/eval/preds"))
@@ -109,6 +120,17 @@ def main() -> None:
     started = time.perf_counter()
     if args.baseline == "regex":
         name, predictions = "regex", run_regex(examples)
+    elif args.baseline == "lora":
+        if args.adapter is None:
+            parser.error("lora precisa de --adapter data/runs/<nome>/best")
+        # O prompt tem de ser o mesmo do treino: vem do resumo da rodada, não da linha de comando.
+        summary = json.loads((args.adapter.parent / "resumo.json").read_text())
+        args.prompts = summary["prompts"]
+        name = f"lora-{args.adapter.parent.name}"
+        MODELS["lora"] = str(args.adapter)
+        predictions = run_gliner2(
+            examples, str(args.adapter), args.prompts, args.batch_size, MODEL_LABELS
+        )
     elif args.baseline == "urchade":
         name = f"urchade-{args.prompts}"
         predictions = run_gliner_v1(examples, MODELS["urchade"], args.prompts)

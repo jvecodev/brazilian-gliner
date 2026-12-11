@@ -316,7 +316,7 @@ regenerável por script com **seed fixa** e é versionado quando publicado no HF
 | Checkpoint base | [`fastino/gliner2-privacy-filter-PII-multi`](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi) — mDeBERTa-v3-base, ~205M parâmetros, Apache 2.0, já entende PII |
 | Método | **LoRA** (adapter de poucos MB) via `gliner2` (`ExtractorTrainer` + `TrainingConfig(use_lora=True)`) |
 | Especialização | pt-BR. Parte dos exemplos mantém rótulos genéricos (`person`, `email`…) para evitar *catastrophic forgetting* |
-| Hardware | Local, RTX 5050 8 GB (fp16/bf16, gradient checkpointing se necessário). Kaggle/Colab como plano B |
+| Hardware | Local, RTX 5050 8 GB, bf16. Kaggle/Colab como plano B |
 | Rastreamento | **Weights & Biases** |
 | Publicação | Modelo **mesclado** (base + LoRA) como artefato principal + adapter como extra |
 
@@ -330,6 +330,34 @@ flowchart LR
     CAL --> MERGE["Merge base + LoRA"]
     MERGE --> HUB["HF Hub<br/>modelo + adapter"]
 ```
+
+**Como rodar** (`scripts/train_lora.py`, peças testáveis em `brgliner_data/finetune.py`):
+
+```bash
+# 1) teste de fumaça: 20 passos, ~1 min — confere que tudo roda e cabe na GPU
+python scripts/train_lora.py --name smoke --max-steps 20 --eval-steps 10 --val-limit 50
+rm -rf data/runs/smoke
+
+# 2) treino completo (5 épocas, ~1 h na RTX 5050; o early stopping pode parar antes)
+python scripts/train_lora.py --name v1            # + --wandb para registrar no W&B
+
+# 3) só no fim, uma vez: o modelo treinado no teste congelado, ao lado dos baselines
+python scripts/predict_baseline.py lora --adapter data/runs/v1/best
+python scripts/report_baselines.py               # inclui o híbrido regex + lora-v1
+```
+
+| Hiperparâmetro | Valor | Por quê |
+|---|---|---|
+| Lote | 4 × acumulação 2 = **8 efetivo** | Lote 8 direto passa dos 8 GB: o driver do Windows não dá erro, transborda para a RAM e cada passo fica ~200× mais lento |
+| LoRA | r = 16, alpha = 32, em todo o encoder e nas cabeças | Padrão da gliner2; ~3,3 M parâmetros treináveis (1% do modelo) |
+| Learning rate | 5e-4, warmup de 10%, decaimento linear | Padrão da gliner2 para LoRA |
+| Épocas | até 5, avaliação a cada 250 passos | Early stopping após 4 avaliações sem melhora |
+| Melhor checkpoint | maior **F1 exato na validação** (threshold 0,5) | A mesma métrica do teste; a *loss* pode cair enquanto o modelo erra as bordas |
+| Prompt | rótulo + descrição em inglês (`--prompts descricao`) | Foi melhor no zero-shot do Fastino (78,2 × 74,8); o mesmo esquema vale no treino e na inferência |
+
+Cada rodada grava em `data/runs/<nome>/`: `best/` (o adapter, ~13 MB), `final/`,
+`training_config.json` e `resumo.json` (histórico de F1 e vazamento na validação, pico de VRAM).
+O teste congelado não é lido durante o treino.
 
 ##  Avaliação
 
@@ -526,13 +554,13 @@ brazilian-gliner/
 │       ├── testset.py       # conjunto de teste: gêneros/prompt próprios, qwen, textos à mão
 │       ├── labelstudio.py   # tarefas pré-anotadas ↔ export revisado (offsets UTF-16)
 │       ├── evaluation.py    # métricas no teste: exato, parcial, vazamento; híbrido zero-shot
+│       ├── finetune.py      # treino: esquema de rótulos, dados com descrição, F1 na validação
 │       └── corpora/         # adaptadores de corpora públicos (lener.py)
-├── training/                # configs LoRA + script de treino
-├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
+├── data/                    # ignorado pelo git (raw/, synthetic/, test/, eval/, runs/)
 ├── docs/                    # guia de anotação, ADRs e diagramas
 ├── tests/
 ├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test,
-│                            # predict_baseline, report_baselines
+│                            # predict_baseline, report_baselines, train_lora
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -689,6 +717,10 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 40 | Três métricas: exata, parcial e vazamento | Exata é a oficial; parcial separa erro de borda de erro de detecção; vazamento é o que importa para anonimizar (CPF marcado como `cnh` ainda é mascarado) |
 | 41 | O híbrido regex + Fastino zero-shot é a régua principal do fine-tuning | É a arquitetura final sem treino; se o modelo treinado não o superar, bastaria juntar as peças prontas. Só o checkpoint base entra, escolhido antes de ver os números |
 | 42 | `urchade` num venv próprio, com PyTorch de CPU | A `gliner` v1 exige `transformers<5.23`; o projeto usa 5.25. CPU basta para 300 textos e evita baixar outra build CUDA |
+| 43 | Lote 4 com acumulação 2 (efetivo 8) | Lote 8 estoura os 8 GB e o WSL transborda para a RAM sem erro: 0,2 s → 40 s por passo. Com 4 × 2 o pico é 6 GB |
+| 44 | O melhor checkpoint é escolhido pelo F1 exato na validação, não pela loss | É a métrica que vale no teste; a validação é sintética (gemma), então o teste continua intocado |
+| 45 | A avaliação durante o treino já infere com threshold 0,5 | No início o modelo oscila e, com piso 0,1, devolvia milhares de candidatos: 50 textos passaram de 2 s para vários minutos |
+| 46 | Com o modelo no cache, o treino roda com `HF_HUB_OFFLINE=1` | A biblioteca consulta o Hub a cada carga e o site devolve 429 depois de várias rodadas seguidas |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

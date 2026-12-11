@@ -41,8 +41,8 @@ def main() -> None:
     by_name = {meta["baseline"]: (meta, raw) for meta, raw in loaded}
     if "regex" in by_name:
         regex_meta, regex_raw = by_name["regex"]
-        # Só o checkpoint base: é ele que o fine-tuning vai mexer (escolha feita antes de olhar).
-        for name in [n for n in by_name if n.startswith("fastino-")]:
+        # Só o checkpoint base e os modelos treinados a partir dele (escolha feita antes de olhar).
+        for name in [n for n in by_name if n.startswith(("fastino-", "lora-"))]:
             meta, raw = by_name[name]
             meta = {**meta, "baseline": f"regex+{name}",
                     "seconds": meta["seconds"] + regex_meta["seconds"]}  # fmt: skip
