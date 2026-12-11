@@ -188,6 +188,10 @@ class TestBuilder:
             return []
         return [Item(**json.loads(line)) for line in path.read_text().splitlines() if line]
 
+    def accepted(self, kind: str) -> int:
+        """Quantos textos aprovados já estão no cache."""
+        return sum(item.ok for item in self._load(kind))
+
     def _attempt(self, kind: str, i: int, counts: Counter[str]) -> Item:
         seed = _seed(self.seed, kind, i)
         rng = random.Random(seed)

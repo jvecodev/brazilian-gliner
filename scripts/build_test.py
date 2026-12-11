@@ -50,20 +50,21 @@ def main() -> int:
     args = parser.parse_args()
     manual = args.manual or args.out / "manual.txt"
 
-    import ollama
-
-    try:
-        ollama.show(args.model)
-    except Exception as error:
-        print(f"Ollama indisponível ou sem o modelo {args.model}: {error}")
-        return 1
-
     builder = TestBuilder(args.out, args.model, args.seed)
-    items = builder.generate("qwen", args.positives) + builder.generate(
-        "qwen_negativo", args.negatives
-    )
-    with contextlib.suppress(Exception):  # tira o qwen da GPU para caber o modelo das sugestões
-        ollama.generate(model=args.model, prompt="", keep_alive=0)
+    targets = {"qwen": args.positives, "qwen_negativo": args.negatives}
+    needs_llm = any(builder.accepted(kind) < target for kind, target in targets.items())
+    if needs_llm:  # com o cache completo (ex.: só mudou o manual.txt), o Ollama nem é chamado
+        import ollama
+
+        try:
+            ollama.show(args.model)
+        except Exception as error:
+            print(f"Ollama indisponível ou sem o modelo {args.model}: {error}")
+            return 1
+    items = [item for kind, target in targets.items() for item in builder.generate(kind, target)]
+    if needs_llm:
+        with contextlib.suppress(Exception):  # tira o qwen da GPU para caber o modelo das sugestões
+            ollama.generate(model=args.model, prompt="", keep_alive=0)
 
     if not manual.exists():
         manual.parent.mkdir(parents=True, exist_ok=True)

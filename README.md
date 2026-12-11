@@ -381,7 +381,7 @@ python scripts/build_test.py      # ~270 textos do qwen + data/test/manual.txt �
 python scripts/import_test.py data/test/labelstudio/export.json   # → data/test/test.jsonl
 ```
 
-A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
+As regras de marcação de cada rótulo estão no [guia de anotação](docs/guia_anotacao.md). A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
 Fastino em zero-shot; na revisão, você confere, corrige e completa. O Label Studio conta posições
 em UTF-16 (JavaScript), e o Python em code points: um emoji desalinharia todos os spans seguintes,
 por isso os offsets são convertidos na ida e na volta.
@@ -467,7 +467,7 @@ brazilian-gliner/
 ├── training/                # configs LoRA + script de treino
 ├── eval/                    # benchmark, baselines, relatórios
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/)
-├── docs/                    # ADRs e diagramas
+├── docs/                    # guia de anotação, ADRs e diagramas
 ├── tests/
 ├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test
 ├── .github/workflows/       # ci.yml e release.yml
