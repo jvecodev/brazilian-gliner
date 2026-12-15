@@ -4,6 +4,12 @@ Uso (com o .venv ativado e o Ollama rodando):
     python scripts/build_dataset.py                          # completo: 6000 treino + 600 validação
     python scripts/build_dataset.py --train 40 --val 10 --out data/synthetic-teste   # ensaio rápido
 
+v2 (sem rodar o LLM de novo): copie o cache do gemma e do LeNER para a pasta nova; os templates são
+refeitos em segundos e as datas ganham anos espalhados na montagem.
+    mkdir -p data/synthetic-v2/cache
+    cp data/synthetic/cache/{llm,llm_negativo,lener}.jsonl data/synthetic-v2/cache/
+    python scripts/build_dataset.py --out data/synthetic-v2
+
 Pode interromper (Ctrl+C) e rodar de novo: continua de onde parou, sem mudar o que já foi feito.
 
 Saída em data/synthetic/:
@@ -38,7 +44,10 @@ def main() -> int:
                     sources=tuple(args.sources))  # fmt: skip
     print(f"Metas por fonte: {config.targets}")
 
-    if any(source in LLM_SOURCES for source in config.sources):
+    builder = Builder(config)
+    # Com o cache do LLM completo (ex.: a v2, que reaproveita os textos do gemma), não precisa
+    # do Ollama.
+    if any(s in LLM_SOURCES and not builder.cached(s) for s in config.sources):
         import ollama
 
         try:
@@ -48,7 +57,7 @@ def main() -> int:
             return 1
 
     start = time.perf_counter()
-    stats = Builder(config).run()
+    stats = builder.run()
     print(json.dumps(stats, ensure_ascii=False, indent=2))
 
     from gliner2.training.data import TrainingDataset

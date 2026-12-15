@@ -9,7 +9,7 @@ from brgliner.labels import MODEL_LABELS
 from brgliner.spans import Span
 from brgliner_data import llm, templates
 from brgliner_data.corpora import lener
-from brgliner_data.dataset import Builder, Config
+from brgliner_data.dataset import Builder, Config, spread_date_years
 from brgliner_data.generators import ValueGenerator
 from brgliner_data.name_filter import unlabeled
 from brgliner_data.negatives import NEGATIVES
@@ -151,3 +151,27 @@ def test_lener_injected_documents_always_fill(generator):
         t = lener.to_template(sentence, random.Random(seed))
         assert t is not None
         fill(t.text, generator, genders=t.genders)  # não pode sobrar {UF} nem outro placeholder
+
+
+def test_spread_date_years_only_touches_years_outside_entities():
+    text = "Nasceu em 10/03/1961. Vistoria em 20/05/2023 e reunião em 3 de maio de 2024."
+    birth = {"text": "10/03/1961", "start": 10, "end": 20}
+    record = {"input": text, "output": {"entities": {"birth_date": [birth], "cpf": []}}}
+    spread_any = False
+    for seed in range(20):
+        new, changed = spread_date_years(record, random.Random(seed))
+        assert len(new["input"]) == len(text)  # posições dos spans continuam valendo
+        assert new["input"][10:20] == "10/03/1961"  # o nascimento não muda
+        assert new["output"] == record["output"]
+        kept = [new["input"][i] == c for i, c in enumerate(text)]
+        changed_at = [i for i, same in enumerate(kept) if not same]
+        assert all(text[i].isdigit() for i in changed_at)  # só dígitos do ano mudam
+        spread_any |= changed > 0
+    assert spread_any
+    assert record["input"] == text  # o original não é alterado
+
+
+def test_spread_date_years_skips_feb_29():
+    record = {"input": "Evento em 29/02/2024.", "output": {"entities": {}}}
+    for seed in range(10):
+        assert spread_date_years(record, random.Random(seed))[1] == 0

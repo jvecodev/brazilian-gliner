@@ -343,7 +343,14 @@ python scripts/train_lora.py --name v1            # + --wandb para registrar no 
 
 # 3) só no fim, uma vez: o modelo treinado no teste congelado, ao lado dos baselines
 python scripts/predict_baseline.py lora --adapter data/runs/v1/best
-python scripts/report_baselines.py               # inclui o híbrido regex + lora-v1
+python scripts/report_baselines.py               # ★ lora-v1 (oficial) + híbrido + união
+
+# v2 (dados com datas corrigidas, decisão 48): monta em segundos, sem o LLM, e treina
+mkdir -p data/synthetic-v2/cache
+cp data/synthetic/cache/{llm,llm_negativo,lener}.jsonl data/synthetic-v2/cache/
+python scripts/build_dataset.py --out data/synthetic-v2
+python scripts/train_lora.py --name brgliner-lora-v2 --wandb \
+    --train data/synthetic-v2/train.jsonl --val data/synthetic-v2/val.jsonl
 ```
 
 | Hiperparâmetro | Valor | Por quê |
@@ -721,6 +728,8 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 44 | O melhor checkpoint é escolhido pelo F1 exato na validação, não pela loss | É a métrica que vale no teste; a validação é sintética (gemma), então o teste continua intocado |
 | 45 | A avaliação durante o treino já infere com threshold 0,5 | No início o modelo oscila e, com piso 0,1, devolvia milhares de candidatos: 50 textos passaram de 2 s para vários minutos |
 | 46 | Com o modelo no cache, o treino roda com `HF_HUB_OFFLINE=1` | A biblioteca consulta o Hub a cada carga e o site devolve 429 depois de várias rodadas seguidas |
+| 47 | Sistema oficial no teste: LoRA em tudo, regex só no `processo_cnj` | Escolhido na validação antes de rodar o teste (F1 98,6 contra 94,3 do híbrido regex nos IDs + LoRA nos genéricos). O híbrido e a união regex ∪ LoRA entram no relatório só como comparação; trocar de sistema depois de ver o teste seria ajustar no teste |
+| 48 | Dados v2: o ano das datas que não são nascimento é espalhado (1930–2026) | A v1 marcou 29 datas de evento como `birth_date` no teste, 26 delas com ano ≤ 1999: no treino, data antiga era nascimento em ~80% das vezes. A v2 reaproveita o cache do gemma, troca só o ano (mesmo comprimento, spans intactos) e soma frases com nascimento e outras datas lado a lado; data antiga vira nascimento em ~36%. Achado no teste, então a v2 pede um teste novo |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

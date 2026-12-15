@@ -17,6 +17,8 @@ from brgliner_data.evaluation import (
     read_predictions,
     resolve,
     score,
+    union,
+    with_regex_only,
     write_predictions,
 )
 
@@ -133,3 +135,23 @@ def test_hybrid_takes_ids_from_regex_and_generics_from_model():
     combined = resolve(hybrid(regex, model)["t1"], 0.5)
     assert combined == [NAME, CPF, ADDR]
     assert hybrid({}, {"t2": [NAME]}) == {"t2": [NAME]}
+
+
+CNJ = Span(0, 25, "processo_cnj", "0000001-39.2024.8.26.0100")
+
+
+def test_with_regex_only_keeps_model_and_takes_cnj_from_regex():
+    regex = {"t1": [CPF, CNJ]}
+    model = {"t1": [NAME, Span(17, 31, "cnh", "x", 0.9), Span(0, 5, "processo_cnj", "x", 0.9)]}
+    combined = with_regex_only(regex, model)["t1"]
+    assert CPF not in combined  # IDs continuam com o modelo, mesmo com o rótulo errado
+    assert Span(17, 31, "cnh", "x", 0.9) in combined
+    assert [s for s in combined if s.label == "processo_cnj"] == [CNJ]
+
+
+def test_union_keeps_everything_and_regex_wins_overlaps():
+    regex = {"t1": [CPF]}
+    model = {"t1": [NAME, Span(17, 31, "cnh", "x", 0.9)], "t2": [ADDR]}
+    combined = union(regex, model)
+    assert resolve(combined["t1"], 0.5) == [NAME, CPF]
+    assert combined["t2"] == [ADDR]

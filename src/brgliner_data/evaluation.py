@@ -20,7 +20,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from brgliner.labels import ALL_LABELS, BR_IDS, GENERIC
+from brgliner.labels import ALL_LABELS, BR_IDS, GENERIC, REGEX_ONLY
 from brgliner.spans import Span
 
 # Descrições em inglês: os checkpoints da Fastino e da urchade foram treinados com rótulos em
@@ -130,6 +130,31 @@ def hybrid(
         + [s for s in model.get(uid, ()) if s.label in GENERIC]
         for uid in uids
     }
+
+
+def with_regex_only(
+    regex: dict[str, Sequence[Span]], model: dict[str, Sequence[Span]]
+) -> dict[str, list[Span]]:
+    """O sistema treinado como foi projetado: o modelo responde por tudo, menos pelos rótulos de
+    `REGEX_ONLY` (o `processo_cnj`), que ele nunca aprendeu e ficam com a regex.
+
+    Sem isto, o LoRA sozinho perderia todo `processo_cnj` do teste e pareceria pior do que é.
+    """
+    uids = regex.keys() | model.keys()
+    return {
+        uid: [s for s in regex.get(uid, ()) if s.label in REGEX_ONLY]
+        + [s for s in model.get(uid, ()) if s.label not in REGEX_ONLY]
+        for uid in uids
+    }
+
+
+def union(
+    regex: dict[str, Sequence[Span]], model: dict[str, Sequence[Span]]
+) -> dict[str, list[Span]]:
+    """Tudo o que a regex e o modelo acharam. Na sobreposição a regex vence (score 1) e decide o
+    rótulo; o que só um dos dois achou entra mesmo assim. Troca precisão por menos vazamento."""
+    uids = regex.keys() | model.keys()
+    return {uid: [*regex.get(uid, ()), *model.get(uid, ())] for uid in uids}
 
 
 @dataclass

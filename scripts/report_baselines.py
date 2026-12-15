@@ -1,4 +1,4 @@
-"""Fase 4: compara os baselines a partir das previsões gravadas por `predict_baseline.py`.
+"""Fases 4 e 5: compara baselines e modelo treinado a partir das previsões de `predict_baseline.py`.
 
 Uso:
     python scripts/report_baselines.py                 # threshold principal 0,5
@@ -7,7 +7,9 @@ Uso:
 Gera data/eval/baselines.md (e imprime no terminal):
 1. resumo por baseline: P/R/F1 exatos por grupo de rótulos + taxa de vazamento. Além dos
    arquivos gravados, entra o híbrido zero-shot "regex+fastino-*" (regex nos IDs brasileiros,
-   checkpoint base nos genéricos): é a arquitetura final sem treino, a régua do fine-tuning;
+   checkpoint base nos genéricos): é a arquitetura final sem treino, a régua do fine-tuning.
+   Para cada `lora-*` entram três sistemas: o oficial (★, LoRA + regex só no processo_cnj),
+   o híbrido `regex+lora-*` e a união `regex∪lora-*`;
 2. recall exato por rótulo, lado a lado;
 3. sensibilidade ao threshold (0,3 / 0,5 / 0,7), só para ver a tendência: o teste NÃO escolhe
    threshold — a calibração é feita na validação, na fase 6.
@@ -19,9 +21,19 @@ import argparse
 from pathlib import Path
 
 from brgliner.labels import ALL_LABELS
-from brgliner_data.evaluation import GROUPS, hybrid, load_gold, read_predictions, resolve, score
+from brgliner_data.evaluation import (
+    GROUPS,
+    hybrid,
+    load_gold,
+    read_predictions,
+    resolve,
+    score,
+    union,
+    with_regex_only,
+)
 
 SWEEP = (0.3, 0.5, 0.7)
+OFFICIAL = "★ "  # marca o sistema oficial: LoRA + regex só no processo_cnj
 
 
 def pct(x: float) -> str:
@@ -41,12 +53,26 @@ def main() -> None:
     by_name = {meta["baseline"]: (meta, raw) for meta, raw in loaded}
     if "regex" in by_name:
         regex_meta, regex_raw = by_name["regex"]
-        # Só o checkpoint base e os modelos treinados a partir dele (escolha feita antes de olhar).
-        for name in [n for n in by_name if n.startswith(("fastino-", "lora-"))]:
+
+        def combined(name: str, prefix: str, combine) -> tuple[dict, dict]:
             meta, raw = by_name[name]
-            meta = {**meta, "baseline": f"regex+{name}",
+            meta = {**meta, "baseline": f"{prefix}{name}",
                     "seconds": meta["seconds"] + regex_meta["seconds"]}  # fmt: skip
-            loaded.append((meta, hybrid(regex_raw, raw)))
+            return meta, combine(regex_raw, raw)
+
+        # Só o checkpoint base e os modelos treinados a partir dele (escolha feita antes de olhar).
+        for name in [n for n in by_name if n.startswith("fastino-")]:
+            loaded.append(combined(name, "regex+", hybrid))
+        # Sistemas do modelo treinado, fixados na validação ANTES de rodar o teste. O LoRA
+        # sozinho sai: sem a regex do processo_cnj ele perderia um rótulo que nunca aprendeu.
+        loras = [n for n in by_name if n.startswith("lora-")]
+        loaded = [(meta, raw) for meta, raw in loaded if meta["baseline"] not in loras]
+        for name in loras:
+            loaded += [
+                combined(name, OFFICIAL, with_regex_only),
+                combined(name, "regex+", hybrid),
+                combined(name, "regex∪", union),
+            ]
 
     runs = []
     for meta, raw in loaded:
@@ -59,10 +85,13 @@ def main() -> None:
 
     t = args.threshold
     lines = [
-        "# Baselines zero-shot (fase 4)\n",
+        "# Avaliação no teste: baselines zero-shot e modelo treinado\n",
         f"Teste congelado: {len(gold)} textos, {sum(len(e.spans) for e in gold)} entidades. "
         f"Threshold {t:g}. Valores em %. Exato = mesmo rótulo e mesmas bordas. "
         "Vazamento = entidade sem nenhuma previsão em cima (de qualquer rótulo).\n",
+        f"Modelo treinado: `{OFFICIAL}lora-*` é o sistema oficial (LoRA em tudo, regex só no "
+        "`processo_cnj`), escolhido na validação antes de rodar o teste. `regex+lora-*` "
+        "(regex nos IDs, LoRA nos genéricos) e `regex∪lora-*` (união) são só comparações.\n",
         "## Resumo\n",
         "| Baseline | Prompts | " + " | ".join(f"{g} P | {g} R | {g} F1" for g in GROUPS)
         + " | Vazamento | s/texto |",

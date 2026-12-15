@@ -64,8 +64,14 @@ def valor(g: ValueGenerator) -> str:
     return f"R$ {reais},{g.rng.choice(('00', '00', '50', '90', '99'))}"
 
 
+# Datas que não são nascimento, com anos de qualquer época. Na v1 eram só 2015-2026: como quase
+# toda data antiga do treino era nascimento, o modelo aprendeu "ano antigo = nascimento" e marcava
+# "vistoria em 20/05/1948" como `birth_date`. Com o ano espalhado, só o contexto separa as duas.
+DATE_YEARS = (1930, 2026)
+
+
 def data(g: ValueGenerator) -> str:
-    day, month, year = g.rng.randint(1, 28), g.rng.randint(1, 12), g.rng.randint(2015, 2026)
+    day, month, year = g.rng.randint(1, 28), g.rng.randint(1, 12), g.rng.randint(*DATE_YEARS)
     if g.rng.random() < 0.65:
         return f"{day:02d}/{month:02d}/{year}"
     return f"{day} de {MONTHS[month - 1]} de {year}"

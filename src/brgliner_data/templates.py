@@ -218,6 +218,14 @@ SENTENCES: tuple[str, ...] = (
     "Consta em nossos registros o número de inscrição no PIS {PIS_1} para [o|a] colaborador[|a] "
     "{PERSON_1}.",
     "O imóvel localizado na {ADDRESS_1}, CEP {CEP_1}, foi vistoriado em {DATA_1}.",
+    # nascimento ao lado de outras datas: só o contexto diz qual é qual (v2)
+    "{PERSON_1}, nascid[o|a] em {BIRTH_DATE_1}, foi admitid[o|a] em {DATA_1} e desligad[o|a] em "
+    "{DATA_2}.",
+    "Certidão emitida em {DATA_1}: {PERSON_1}, nascid[o|a] em {BIRTH_DATE_1}, filh[o|a] de "
+    "{PERSON_2}.",
+    "Informamos que [o|a] paciente {PERSON_1}, data de nascimento {BIRTH_DATE_1}, foi "
+    "internad[o|a] em {DATA_1} e recebeu alta em {DATA_2}.",
+    "Contrato firmado em {DATA_1} com {PERSON_1}, nascid[o|a] em {BIRTH_DATE_1}, CPF {CPF_1}.",
     # informais
     "oi, meu cpf é {CPF_1}, pode conferir pra mim?",
     "me passa teu pix? o meu é {CHAVE_PIX_1}",
@@ -240,6 +248,8 @@ SENTENCES: tuple[str, ...] = (
     "galera, o email d[o|a] {PERSON_1} mudou, agora é {EMAIL_1}",
     "o advogado é o dr. {PERSON_2}, {OAB_1}, qualquer coisa liga pra ele",
     "o cnpj da loja é {CNPJ_1}, pode emitir a nota com ele",
+    "o aniversário d[o|a] {PERSON_1} é {BIRTH_DATE_1}, mas a festa vai ser {DATA_1}",
+    "nasci em {BIRTH_DATE_1} e me formei em {DATA_1}, quer mais o quê kkk",
 )  # fmt: skip
 
 NEGATIVE_SENTENCES: tuple[str, ...] = (
@@ -258,6 +268,12 @@ NEGATIVE_SENTENCES: tuple[str, ...] = (
     "Conforme a Lei nº 13.709/2018, o prazo para resposta é de 15 dias, contados de {DATA_1}.",
     "Valor total do pedido {PEDIDO_1}: {VALOR_1}, em 3 parcelas sem juros.",
     "Devolução autorizada: NF {NOTA_FISCAL_1}, pedido {PEDIDO_1}, crédito de {VALOR_1}.",
+    # datas de qualquer época que não são nascimento (v2)
+    "A empresa foi fundada em {DATA_1} e o estatuto foi registrado em {DATA_2}.",
+    "Ata da assembleia realizada em {DATA_1}, aprovada por unanimidade.",
+    "O prédio foi construído em {DATA_1} e reformado em {DATA_2}.",
+    "a escritura foi lavrada em {DATA_1}, no cartório do centro",
+    "Vistoria do imóvel realizada no dia {DATA_1}, sem pendências.",
 )
 
 

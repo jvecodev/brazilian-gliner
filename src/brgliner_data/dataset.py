@@ -20,17 +20,19 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 import time
 import zlib
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from brgliner.labels import BR_IDS, MODEL_LABELS
 from brgliner_data import llm, templates
 from brgliner_data.corpora import lener
 from brgliner_data.generators import ValueGenerator
+from brgliner_data.negatives import DATE_YEARS, MONTHS
 from brgliner_data.placeholders import Filled, TemplateError, fill
 from brgliner_data.quality import template_problems
 from brgliner_data.records import alignment_problems, to_record
@@ -45,6 +47,44 @@ SHARES: dict[str, float] = {
 """Ordem de execução: as fontes rápidas primeiro, para um erro aparecer logo, e o LLM por último."""
 
 LLM_SOURCES = ("llm", "llm_negativo")
+
+# "20/05/1948", "20.05.1948" ou "20 de maio de 1948": dia, mês e ano em grupos nomeados.
+_DATE = re.compile(
+    r"\b(?P<d1>\d{1,2})([/.])(?P<m1>\d{1,2})\2(?P<y1>\d{4})\b"
+    rf"|\b(?P<d2>\d{{1,2}}) de (?P<m2>{'|'.join(MONTHS)}) de (?P<y2>\d{{4}})\b",
+    re.IGNORECASE,
+)
+SPREAD_SHARE = 0.5
+"""Fração das datas fora de entidade que ganham um ano novo na montagem."""
+
+
+def spread_date_years(record: dict, rng: random.Random) -> tuple[dict, int]:
+    """Sorteia de novo o ano de parte das datas que NÃO são entidade (vistoria, contrato…).
+
+    O texto do LLM fica no cache já preenchido, e nele as datas quaisquer são quase todas recentes
+    (o gemma escreve "2023"), enquanto as de nascimento são antigas. Trocar só o ano (4 dígitos por
+    4 dígitos) desfaz o atalho "ano antigo = nascimento" sem rodar o LLM de novo: as posições dos
+    spans não mudam. Devolve o registro novo e quantas datas mudaram.
+    """
+    text = record["input"]
+    spans = [(e["start"], e["end"]) for ents in record["output"]["entities"].values() for e in ents]
+    changed = 0
+    for m in _DATE.finditer(text):
+        if any(start < m.end() and m.start() < end for start, end in spans):
+            continue
+        if rng.random() >= SPREAD_SHARE:
+            continue
+        year = "y1" if m.group("y1") else "y2"
+        day = int(m.group("d1") or m.group("d2"))
+        month = m.group("m1") or m.group("m2")
+        if day == 29 and month.lower() in ("2", "02", "fevereiro"):
+            continue  # 29 de fevereiro só existe em ano bissexto
+        start, end = m.span(year)
+        text = text[:start] + str(rng.randint(*DATE_YEARS)) + text[end:]
+        changed += 1
+    return {**record, "input": text}, changed
+
+
 NEEDS_NAME_FILTER = ("llm", "llm_negativo", "lener")
 
 
@@ -210,6 +250,10 @@ class Builder:
                 if spans:
                     self.label_counts[label] += 1
 
+    def cached(self, source: str) -> bool:
+        """A fonte já tem no cache todos os exemplos aceitos de que precisa?"""
+        return sum(a.ok for a in self._load(source)) >= self.config.targets[source]
+
     def run_source(self, source: str) -> list[Attempt]:
         target = self.config.targets[source]
         attempts = self._load(source)
@@ -257,6 +301,12 @@ class Builder:
         for source, attempts in all_attempts.items():
             accepted = [a for a in attempts if a.ok][: self.config.targets[source]]
             examples += [(source, a) for a in accepted]
+        respread = 0
+        for k, (source, attempt) in enumerate(examples):
+            rng = random.Random(self._seed(f"datas:{source}", attempt.i))
+            record, changed = spread_date_years(attempt.record, rng)
+            examples[k] = (source, replace(attempt, record=record))
+            respread += changed
         random.Random(self.config.seed).shuffle(examples)
         n_val = min(self.config.val, len(examples) // 10)
         splits = {"val": examples[:n_val], "train": examples[n_val:]}
@@ -268,6 +318,7 @@ class Builder:
                     f.write(json.dumps(attempt.record, ensure_ascii=False) + "\n")
 
         stats = self._stats(all_attempts, splits)
+        stats["datas_com_ano_novo"] = respread
         (out / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2))
         return stats
 
