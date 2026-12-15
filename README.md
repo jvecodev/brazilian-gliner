@@ -132,30 +132,41 @@ princípio é que cada camada decide o que faz melhor:
 - **Rótulo** → **modelo**, que lê o contexto. CPF, CNH, PIS e RENAVAM têm 11 dígitos, e um mesmo
   número pode passar no DV de mais de um deles: só o contexto desempata.
 
-**Algoritmo:**
+**Algoritmo** (`src/brgliner/fusion.py`):
 
 ```
-1. Filtra os spans do modelo pelo threshold do rótulo (calibrado na validação, não um 0,5 fixo)
+1. Filtra os spans do modelo pelo threshold do rótulo; sobreposições do modelo → maior confiança
 2. A regex devolve, para cada trecho, os rótulos candidatos e o DV de cada um
 3. Agrupa os spans que compartilham ≥ 1 caractere num "cluster"
 4. Para cada cluster:
-   a. só uma fonte                         → mantém o span (união: prioridade é recall)
-   b. rótulo de ID, modelo ∈ candidatos    → rótulo do modelo + bordas da regex
-   c. rótulo de ID, modelo ∉ candidatos    → vence a regex com DV válido
-   d. rótulo genérico (person, address…)   → vence o modelo
-   e. qualquer outro conflito              → span mais longo; empate → maior confiança
-5. Devolve a lista ordenada, sem sobreposição
+   a. só uma fonte                            → mantém o span (união: prioridade é recall)
+   b. modelo diz chave_pix                    → chave_pix com as bordas da regex (PIX é papel, não formato)
+   c. rótulo de ID, modelo ∈ candidatos       → rótulo do modelo + bordas da regex; se o DV dele
+                                                falha e um DV forte de outro candidato fecha (sem
+                                                palavra-chave do rótulo do modelo) → o do DV forte
+   d. modelo ∉ candidatos, rótulo com DV      → vence a regex (o formato desmente o modelo)
+      modelo ∉ candidatos, rótulo sem DV      → vence a regex só com DV forte válido; senão, o modelo
+   e. qualquer outro conflito                 → span mais longo; empate → maior confiança
+5. Devolve a lista ordenada, sem sobreposição, com checksum_valid em todo rótulo de documento
 ```
+
+**DV forte** = 2 dígitos verificadores (CPF, CNPJ, CNH, título, processo): um número qualquer
+passa 1 vez em 100. PIS, RENAVAM e CNS têm 1 dígito (passa 1 vez em 11), fraco demais para
+desmentir o modelo: um telefone de 11 dígitos vira "PIS válido" com frequência.
 
 **Casos esperados** (cada linha vira um teste no `pytest`, com um modelo falso, sem GPU):
 
 | Texto | Regex | Modelo | Final | Passo |
 |---|---|---|---|---|
-| "Maria, cpf 12345678909" | cpf | person + cpf | person + cpf | 4a + 4b |
-| "CNH nº 12345678900" | {cpf, cnh} | cnh | cnh (bordas da regex) | 4b |
-| "meu CPF é 123.456.789-00" (DV errado) | cpf ✗DV | cpf | cpf, `checksum_valid: false` | 4b |
+| "Maria, cpf 12345678909" | cpf | person + cpf | person + cpf | 4a + 4c |
+| "CNH nº 12345678900" | {cpf, cnh} | cnh | cnh (bordas da regex) | 4c |
+| "meu CPF é 123.456.789-00" (DV errado) | cpf ✗DV | cpf | cpf, `checksum_valid: false` | 4c |
 | "Pedido 123.456.789-09" | cpf ✓DV | — | cpf (falso positivo aceito pela prioridade em recall) | 4a |
 | "Rua Augusta, 1500" | — | address | address | 4a |
+| "o número é 66048764770" (só o DV da CNH fecha) | {cpf ✗, cnh ✓} | cpf | cnh | 4c |
+| "cartão 700000000000005" | cns ✓ | titulo_eleitor | cns | 4d |
+| "me liga 43932105444" | {pis ✓, renavam ✓} | phone | phone (DV fraco não desmente) | 4d |
+| "pix pra chave joao.silva@gmail.com" | email | chave_pix | chave_pix | 4b |
 
 ### Estratégias de anonimização
 
@@ -547,7 +558,7 @@ brazilian-gliner/
 │   │   ├── labels.py        # os 19 rótulos e a descrição em inglês que o modelo vê
 │   │   ├── spans.py         # Span: o formato de saída comum a todas as camadas
 │   │   ├── model.py         # GLiNER2 + adapter; lê textos longos em janelas sobrepostas
-│   │   ├── fusion/          # regras de fusão regex + modelo
+│   │   ├── fusion.py        # regras de fusão regex + modelo (bordas, rótulo, DV forte)
 │   │   └── anonymize/       # tag / mask / fake
 │   └── brgliner_data/       # geração de dados (extra [data])
 │       ├── generators.py    # valores por rótulo: DV válido/corrompido, Faker pt_BR, variação de formato
@@ -732,6 +743,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 47 | Sistema oficial no teste: LoRA em tudo, regex só no `processo_cnj` | Escolhido na validação antes de rodar o teste (F1 98,6 contra 94,3 do híbrido regex nos IDs + LoRA nos genéricos). O híbrido e a união regex ∪ LoRA entram no relatório só como comparação; trocar de sistema depois de ver o teste seria ajustar no teste |
 | 48 | Dados v2: o ano das datas que não são nascimento é espalhado (1930–2026) | A v1 marcou 29 datas de evento como `birth_date` no teste, 26 delas com ano ≤ 1999: no treino, data antiga era nascimento em ~80% das vezes. A v2 reaproveita o cache do gemma, troca só o ano (mesmo comprimento, spans intactos) e soma frases com nascimento e outras datas lado a lado; data antiga vira nascimento em ~36%. Achado no teste, então a v2 pede um teste novo |
 | 49 | O modelo lê textos longos em janelas de 150 palavras, com 30 em comum | O treino teve textos de até ~200 palavras e a gliner2 não corta sozinha. Cada janela é dona do miolo dela e a sobreposição tem o dobro do maior span (8), então nenhum span é cortado ou contado duas vezes. Num documento de 2.562 palavras (22 janelas), 136 de 138 spans saíram iguais aos de ler cada texto separado |
+| 50 | Fusão: só DV forte (2 dígitos) desmente o modelo; `chave_pix` do modelo sempre vence | Na validação, fusão 98,8 F1 / 0,14% de vazamento, contra 98,6 / 0,24% do LoRA + regex do CNJ e 95,3 / 0,14% da união. Com DV de 1 dígito, um telefone virava PIS. As regras b-d foram refinadas depois de ver os erros da v1 no teste, então a fusão só tem número honesto num teste novo |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

@@ -60,8 +60,8 @@ _KEYWORDS: dict[str, re.Pattern[str]] = {
 }
 
 
-def _choose_label(text: str, candidate: Candidate) -> tuple[str, bool] | None:
-    """(rótulo, achou palavra-chave?) para o candidato, ou None para descartar."""
+def keyword_label(text: str, candidate: Candidate) -> str | None:
+    """O rótulo do candidato cuja palavra-chave aparece mais perto, logo antes do trecho."""
     window = text[max(0, candidate.start - WINDOW) : candidate.start]
     closest, closest_end = None, -1
     for label in candidate.labels:
@@ -69,6 +69,12 @@ def _choose_label(text: str, candidate: Candidate) -> tuple[str, bool] | None:
         for match in keyword.finditer(window) if keyword else ():
             if match.end() > closest_end:
                 closest, closest_end = label, match.end()
+    return closest
+
+
+def _choose_label(text: str, candidate: Candidate) -> tuple[str, bool] | None:
+    """(rótulo, achou palavra-chave?) para o candidato, ou None para descartar."""
+    closest = keyword_label(text, candidate)
     if closest is not None:
         return closest, True
 
