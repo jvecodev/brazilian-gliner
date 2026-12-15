@@ -6,9 +6,8 @@ import json
 
 import pytest
 
-from brgliner.labels import MODEL_LABELS
+from brgliner.labels import DESCRIPTIONS, MODEL_LABELS
 from brgliner.spans import Span
-from brgliner_data.evaluation import DESCRIPTIONS
 from brgliner_data.finetune import (
     entity_types,
     examples_from_records,

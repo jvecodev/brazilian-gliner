@@ -6,10 +6,9 @@ import json
 
 import pytest
 
-from brgliner.labels import ALL_LABELS
+from brgliner.labels import ALL_LABELS, DESCRIPTIONS
 from brgliner.spans import Span
 from brgliner_data.evaluation import (
-    DESCRIPTIONS,
     Counts,
     Example,
     hybrid,

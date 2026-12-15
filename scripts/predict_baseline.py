@@ -25,9 +25,9 @@ import sys
 import time
 from pathlib import Path
 
-from brgliner.labels import ALL_LABELS, MODEL_LABELS
+from brgliner.labels import ALL_LABELS, DESCRIPTIONS, MODEL_LABELS
 from brgliner.spans import Span
-from brgliner_data.evaluation import DESCRIPTIONS, Example, load_gold, write_predictions
+from brgliner_data.evaluation import Example, load_gold, write_predictions
 
 MODELS = {
     "fastino": "fastino/gliner2-privacy-filter-PII-multi",

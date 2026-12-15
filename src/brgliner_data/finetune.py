@@ -9,9 +9,9 @@ import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from brgliner.labels import MODEL_LABELS
+from brgliner.labels import DESCRIPTIONS, MODEL_LABELS
 from brgliner.spans import Span
-from brgliner_data.evaluation import DESCRIPTIONS, GROUPS, Example, resolve, score
+from brgliner_data.evaluation import GROUPS, Example, resolve, score
 
 
 def entity_types(prompts: str, labels: Sequence[str] = MODEL_LABELS) -> list[str] | dict[str, str]:

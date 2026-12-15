@@ -544,8 +544,9 @@ brazilian-gliner/
 │   │   ├── validators/      # DV de CPF, CNPJ, CNH, PIS, título, CNS, CNJ, RENAVAM…
 │   │   ├── patterns.py      # camada de regex: candidatos por formato + DV de cada rótulo
 │   │   ├── regex_only.py    # baseline 1: só regex + DV (python -m brgliner.regex_only "…")
+│   │   ├── labels.py        # os 19 rótulos e a descrição em inglês que o modelo vê
 │   │   ├── spans.py         # Span: o formato de saída comum a todas as camadas
-│   │   ├── model/           # wrapper do GLiNER2
+│   │   ├── model.py         # GLiNER2 + adapter; lê textos longos em janelas sobrepostas
 │   │   ├── fusion/          # regras de fusão regex + modelo
 │   │   └── anonymize/       # tag / mask / fake
 │   └── brgliner_data/       # geração de dados (extra [data])
@@ -730,6 +731,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 46 | Com o modelo no cache, o treino roda com `HF_HUB_OFFLINE=1` | A biblioteca consulta o Hub a cada carga e o site devolve 429 depois de várias rodadas seguidas |
 | 47 | Sistema oficial no teste: LoRA em tudo, regex só no `processo_cnj` | Escolhido na validação antes de rodar o teste (F1 98,6 contra 94,3 do híbrido regex nos IDs + LoRA nos genéricos). O híbrido e a união regex ∪ LoRA entram no relatório só como comparação; trocar de sistema depois de ver o teste seria ajustar no teste |
 | 48 | Dados v2: o ano das datas que não são nascimento é espalhado (1930–2026) | A v1 marcou 29 datas de evento como `birth_date` no teste, 26 delas com ano ≤ 1999: no treino, data antiga era nascimento em ~80% das vezes. A v2 reaproveita o cache do gemma, troca só o ano (mesmo comprimento, spans intactos) e soma frases com nascimento e outras datas lado a lado; data antiga vira nascimento em ~36%. Achado no teste, então a v2 pede um teste novo |
+| 49 | O modelo lê textos longos em janelas de 150 palavras, com 30 em comum | O treino teve textos de até ~200 palavras e a gliner2 não corta sozinha. Cada janela é dona do miolo dela e a sobreposição tem o dobro do maior span (8), então nenhum span é cortado ou contado duas vezes. Num documento de 2.562 palavras (22 janelas), 136 de 138 spans saíram iguais aos de ler cada texto separado |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 
