@@ -176,16 +176,35 @@ desmentir o modelo: um telefone de 11 dígitos vira "PIS válido" com frequênci
 | `mask` | `Meu CPF é ***.456.789-**` |
 | `fake` | `Meu CPF é 987.654.321-00` — valor falso **válido e consistente** (a mesma entrada vira sempre o mesmo falso dentro de um documento) |
 
-### API planejada
+### Como usar
 
 ```python
-from brgliner import Detector, Anonymizer
+from brgliner import Anonymizer, Detector
 
-detector = Detector.from_pretrained("JoaoVCO/brgliner-pii-v1")
-spans = detector.detect("Eu, Maria Souza, CPF 123.456.789-09, residente na Rua das Flores, 42.")
+detector = Detector.from_pretrained("data/runs/brgliner-lora-v1/best")  # no HF Hub na fase 8
+texto = "Eu, Maria Souza, CPF 529.982.247-25, moro na Rua das Flores, 42."
 
-Anonymizer(strategy="mask").apply(text, spans)
+# regex + modelo + fusão → [Span(4, 15, 'person', 'Maria Souza', ...), Span(21, 35, 'cpf', ...)]
+spans = detector.detect(texto)
+
+# 'Eu, [PERSON], CPF [CPF], moro na [ADDRESS].'
+Anonymizer("tag").apply(texto, spans)
+
+# 'Eu, ***** *****, CPF ***.982.247-**, moro na *** *** ******, **.'
+Anonymizer("mask").apply(texto, spans)
+
+# nome, CPF (com DV válido) e endereço falsos
+Anonymizer("fake", seed=1).apply(texto, spans)
+
+# vários textos de uma vez (mais rápido na GPU)
+detector.detect_batch(["texto 1", "texto 2"])
+
+# sem modelo: leve, mas não acha nome nem endereço
+Detector.regex_only().detect(texto)
 ```
+
+Textos longos são lidos em janelas sobrepostas (decisão 49), então um contrato inteiro pode ir
+numa chamada só. `import brgliner` não carrega o PyTorch: ele só entra ao carregar um modelo.
 
 ##  Pipeline de dados sintéticos
 
@@ -559,7 +578,8 @@ brazilian-gliner/
 │   │   ├── spans.py         # Span: o formato de saída comum a todas as camadas
 │   │   ├── model.py         # GLiNER2 + adapter; lê textos longos em janelas sobrepostas
 │   │   ├── fusion.py        # regras de fusão regex + modelo (bordas, rótulo, DV forte)
-│   │   └── anonymize/       # tag / mask / fake
+│   │   ├── detector.py      # Detector: regex + modelo + fusão numa chamada
+│   │   └── anonymize.py     # Anonymizer: tag / mask / fake
 │   └── brgliner_data/       # geração de dados (extra [data])
 │       ├── generators.py    # valores por rótulo: DV válido/corrompido, Faker pt_BR, variação de formato
 │       ├── placeholders.py  # "{CPF_1}" → valor + offsets
@@ -744,6 +764,8 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 48 | Dados v2: o ano das datas que não são nascimento é espalhado (1930–2026) | A v1 marcou 29 datas de evento como `birth_date` no teste, 26 delas com ano ≤ 1999: no treino, data antiga era nascimento em ~80% das vezes. A v2 reaproveita o cache do gemma, troca só o ano (mesmo comprimento, spans intactos) e soma frases com nascimento e outras datas lado a lado; data antiga vira nascimento em ~36%. Achado no teste, então a v2 pede um teste novo |
 | 49 | O modelo lê textos longos em janelas de 150 palavras, com 30 em comum | O treino teve textos de até ~200 palavras e a gliner2 não corta sozinha. Cada janela é dona do miolo dela e a sobreposição tem o dobro do maior span (8), então nenhum span é cortado ou contado duas vezes. Num documento de 2.562 palavras (22 janelas), 136 de 138 spans saíram iguais aos de ler cada texto separado |
 | 50 | Fusão: só DV forte (2 dígitos) desmente o modelo; `chave_pix` do modelo sempre vence | Na validação, fusão 98,8 F1 / 0,14% de vazamento, contra 98,6 / 0,24% do LoRA + regex do CNJ e 95,3 / 0,14% da união. Com DV de 1 dígito, um telefone virava PIS. As regras b-d foram refinadas depois de ver os erros da v1 no teste, então a fusão só tem número honesto num teste novo |
+| 51 | `fake` com listas embutidas, sem Faker | O pacote de inferência fica sem dependência nova. Documentos saem com DV válido e na mesma máscara do original; a troca é consistente no documento (o mesmo CPF com e sem máscara, "Maria Souza" … "Maria"), e nenhuma palavra do nome verdadeiro reaparece no falso |
+| 52 | `mask` segue o padrão do governo no CPF (`***.456.789-**`) e preserva o tamanho no resto | É o formato que o leitor brasileiro reconhece. Preservar o tamanho revela o comprimento do nome; quando isso importa, a saída é `tag` |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 
