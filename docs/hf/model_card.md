@@ -33,6 +33,8 @@ ajustado com LoRA em textos sintéticos em português, com o adapter já mesclad
 
 ## Como usar
 
+[![Abrir no Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jvecodev/brazilian-gliner/blob/main/notebooks/brgliner_demo.ipynb) Testar sem instalar nada: notebook no Google Colab (grátis).
+
 O jeito recomendado é o pacote `brgliner`: ele lê textos longos em janelas, junta o modelo com
 uma camada de regex que confere dígitos verificadores e anonimiza.
 

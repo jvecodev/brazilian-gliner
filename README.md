@@ -5,12 +5,12 @@
 > numbers, vehicle plates, PIX keys…) in Portuguese text. It combines a **regex + checksum**
 > layer with a **GLiNER2** model (`fastino/gliner2-privacy-filter-PII-multi`, mDeBERTa-v3)
 > fine-tuned with **LoRA** on **fully synthetic** pt-BR data. Deliverables: model + dataset on
-> Hugging Face, a `pip install brgliner` package and a Gradio demo. No real personal data is
+> Hugging Face, a `pip install brgliner` package and a Colab demo. No real personal data is
 > ever used.
 
 > **Status:** v0.1.0 (alpha) · modelo [`JoaoVCO/brgliner-pii-v1`](https://huggingface.co/JoaoVCO/brgliner-pii-v1)
 > · dataset [`JoaoVCO/brgliner-pii-synthetic`](https://huggingface.co/datasets/JoaoVCO/brgliner-pii-synthetic)
-> · teste: F1 94,8% e vazamento 1,0%. Veja o [roadmap](https://github.com/jvecodev/brazilian-gliner#-roadmap).
+> · teste: F1 94,8% e vazamento 1,0% · `pip install brgliner` · [demo no Colab](https://colab.research.google.com/github/jvecodev/brazilian-gliner/blob/main/notebooks/brgliner_demo.ipynb). Veja o [roadmap](https://github.com/jvecodev/brazilian-gliner#-roadmap).
 
 ---
 
@@ -59,7 +59,7 @@ público e útil.
 | **Tarefa** | Detectar entidades (spans + rótulo + confiança) e anonimizar o texto | Extração de relações (ex.: filiação `mae_de`) |
 | **Textos** | Formais (contratos, petições, certidões, ofícios, Diário Oficial) e informais (chat, WhatsApp, e-mail) | Texto vindo de OCR, logs/JSON/CSV |
 | **Idioma** | Português do Brasil | Outros idiomas (aceitamos perda de desempenho neles) |
-| **Entrega** | Modelo, dataset, pacote PyPI e demo no HF Space | API REST, Docker, deploy em produção |
+| **Entrega** | Modelo, dataset, pacote PyPI e demo no Google Colab | API REST, Docker, deploy em produção |
 | **Inferência** | Regex + GLiNER + fusão, sem LLM | LLM como "segunda opinião" nos spans de baixa confiança (cascata, experimento da v2) |
 
 ##  Entidades da v1
@@ -620,7 +620,8 @@ brazilian-gliner/
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/, eval/, runs/)
 ├── docs/                    # guia de anotação, ADRs e diagramas
 │   └── hf/                  # model card e dataset card do Hugging Face (com o marcador {HF_USER})
-├── space/                   # demo Gradio do HF Space (app.py, requirements.txt, README.md)
+├── notebooks/               # brgliner_demo.ipynb: a demo, aberta no Google Colab
+├── space/                   # demo Gradio para HF Space (exige PRO; não publicada, decisão 62)
 ├── tests/
 ├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test,
 │                            # predict_baseline, report_baselines, train_lora, merge_lora, prepare_hf
@@ -732,7 +733,7 @@ python scripts/prepare_hf.py --hf-user JoaoVCO                     # → data/re
 hf auth login                                                       # token "write" do Hugging Face
 hf upload JoaoVCO/brgliner-pii-v1 data/release/model
 hf upload JoaoVCO/brgliner-pii-synthetic data/release/dataset --repo-type dataset
-hf upload JoaoVCO/brgliner-demo data/release/space --repo-type space   # depois do PyPI
+# demo: notebooks/brgliner_demo.ipynb no Colab (o Space Gradio exige PRO, decisão 62)
 ```
 
 - **Modelo:** o mesclado na raiz (1,2 GB, carrega sem o `peft` e sem baixar o base) e o adapter
@@ -740,8 +741,9 @@ hf upload JoaoVCO/brgliner-demo data/release/space --repo-type space   # depois 
   os mesmos spans, confiança diferente em no máximo 0,00001, e o mesclado ~10% mais rápido.
 - **Dataset:** `train` e `validation` na configuração padrão; o teste, se publicado, numa
   configuração `test` à parte, porque tem um rótulo a mais (`processo_cnj`).
-- **Demo:** o Space instala o `brgliner` do PyPI, então sobe por último. Tem limite de 5.000
-  caracteres, telemetria do Gradio desligada e um aviso para não colar dados reais.
+- **Demo:** [![Abrir no Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jvecodev/brazilian-gliner/blob/main/notebooks/brgliner_demo.ipynb) o notebook `notebooks/brgliner_demo.ipynb` instala o pacote do PyPI, baixa o
+  modelo do Hugging Face e anonimiza um texto num formulário. A pasta `space/` (Gradio) continua
+  pronta para o dia em que valer a pena um Space pago.
 - **Avisos de licença:** os dois repositórios levam um `NOTICE` com o aviso exigido pelos termos
   do Gemma e, no dataset, a licença MIT do LeNER-Br (decisão 58).
 
@@ -768,7 +770,7 @@ hf upload JoaoVCO/brgliner-demo data/release/space --repo-type space   # depois 
 - [x] **Fase 5 — Fine-tuning LoRA:** v1 em 58 min na RTX 5050 · teste: F1 94,8 e vazamento 1,0% (régua: 93,9 e 5,1%) · dados v2 prontos (datas, decisão 48), treino da v2 pendente
 - [x] **Fase 6 — Avaliação:** análise de erros da v1 (vício da data, CNH × CPF, CNS × título) · avaliação na validação com as mesmas ferramentas · threshold único 0,5 (decisão 53)
 - [x] **Fase 7 — Pacote:** `Detector` (modelo + regex + fusão + propagação), `Anonymizer` (tag/mask/fake), comando `brgliner`, pacote 0.1.0 testado num venv limpo
-- [ ] **Fase 8 — Publicação:** modelo e dataset v1 no HF ✓ (`JoaoVCO/brgliner-pii-v1`, `JoaoVCO/brgliner-pii-synthetic`) · PyPI (`release.yml`: TestPyPI → PyPI) e demo no HF Space pendentes
+- [x] **Fase 8 — Publicação:** modelo e dataset v1 no HF (`JoaoVCO/brgliner-pii-v1`, `JoaoVCO/brgliner-pii-synthetic`) · `pip install brgliner` 0.1.0 no PyPI, ensaiado antes no TestPyPI · demo no Google Colab
 
 ##  Registro de decisões
 
@@ -835,6 +837,7 @@ hf upload JoaoVCO/brgliner-demo data/release/space --repo-type space   # depois 
 | 59 | Publicação no PyPI passa antes pelo TestPyPI, e a tag tem de bater com a versão | No PyPI uma versão nunca pode ser substituída; o ensaio pega README quebrado ou dependência errada sem gastar número |
 | 60 | Demo com aviso "não cole dados reais", limite de 5.000 caracteres e telemetria desligada | O texto digitado vai para servidores do Hugging Face; a demo serve para mostrar, e o uso de verdade é o pacote, rodando na máquina de quem usa |
 | 61 | Dado falso: nome do mesmo gênero quando dá para saber; rua nunca igual à real | Achados testando a demo: "o Pedro" virava "o Juliana", e "Rua das Flores, 42" podia virar "Rua das Flores, 1355" por sorteio, o que parece vazamento |
+| 62 | Demo no Google Colab em vez de HF Space | Em 12/2026 o Hugging Face passou a exigir PRO para Spaces Gradio, mesmo na CPU grátis. O Colab é grátis, roda o modelo completo (com GPU opcional) e o texto fica na sessão de quem usa; o `space/` fica pronto caso um dia valha pagar |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

@@ -59,6 +59,10 @@ target-version = "py312"  # mínimo suportado (requires-python)
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.ruff.lint.per-file-ignores]
+# Formulário do Colab (`# @param`) exige a atribuição inteira numa linha só.
+"notebooks/*.ipynb" = ["E501"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
