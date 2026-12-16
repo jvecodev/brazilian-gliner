@@ -1,6 +1,6 @@
 [project]
 name = "brgliner"
-version = "0.0.1"
+version = "0.1.0"
 description = "Detecção e anonimização de dados sensíveis da burocracia brasileira (CPF, CNPJ, RG, CNH…) com regex + GLiNER2."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -9,32 +9,46 @@ license-files = ["LICENSE"]
 authors = [{ name = "João Vitor Correa Oliveira" }]
 keywords = ["ner", "pii", "gliner", "lgpd", "anonymization", "pt-br"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Natural Language :: Portuguese (Brazilian)",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Linguistic",
+    "Typing :: Typed",
 ]
-# Inferência: regex + modelo + fusão + anonimizador.
+# Inferência: regex + modelo + fusão + anonimizador. É só isto que vai para o PyPI.
 dependencies = ["gliner2[local]>=2.2,<3"]
 
-[project.optional-dependencies]
-# Geração de dados sintéticos (fase 2).
-data = ["faker>=40", "ollama>=0.6"]
-# Treino LoRA + rastreamento de experimentos (fase 5).
-train = ["gliner2[train]>=2.2,<3", "wandb>=0.31"]
+[project.scripts]
+brgliner = "brgliner.__main__:main"  # o comando `brgliner "texto"`, igual a `python -m brgliner`
 
 [project.urls]
 Repository = "https://github.com/jvecodev/brazilian-gliner"
 
-# Ferramentas de desenvolvimento (PEP 735; não vão para o PyPI): pip install --group dev
+# Grupos de dependências (PEP 735): só para quem trabalha no repositório, não vão para o PyPI.
+#   pip install -e . --group dev                  # ruff, pytest, build
+#   pip install -e . --group data --group train   # gerar dados e treinar (brgliner_data, scripts/)
 [dependency-groups]
-dev = ["ruff>=0.17", "pytest>=9"]
+dev = ["ruff>=0.17", "pytest>=9", "build>=1.2"]
+data = ["faker>=40", "ollama>=0.6"]  # geração de dados sintéticos (fase 2)
+train = ["gliner2[train]>=2.2,<3", "wandb>=0.31"]  # treino LoRA + W&B (fase 5)
 
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+# O pacote publicado leva só o `brgliner` (inferência). O `brgliner_data` (geração de dados,
+# avaliação, treino) só serve com os scripts/ do repositório, então fica fora (decisão 54). No modo
+# editável, a pasta src/ inteira entra no caminho, e os dois continuam importáveis no projeto.
 [tool.hatch.build.targets.wheel]
-packages = ["src/brgliner", "src/brgliner_data"]
+packages = ["src/brgliner"]
+dev-mode-dirs = ["src"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/brgliner", "README.md", "LICENSE", "pyproject.toml"]
 
 # --- Qualidade ----------------------------------------------------------------
 [tool.ruff]

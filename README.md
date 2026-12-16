@@ -203,6 +203,15 @@ detector.detect_batch(["texto 1", "texto 2"])
 Detector.regex_only().detect(texto)
 ```
 
+Pela linha de comando (`brgliner` depois do `pip install`, ou `python -m brgliner`):
+
+```bash
+brgliner "Meu CPF é 529.982.247-25"                                # só regex → Meu CPF é [CPF]
+brgliner --model data/runs/v1/best --strategy mask "Eu, Maria…"    # com o modelo
+brgliner --model data/runs/v1/best --strategy fake < contrato.txt  # texto de um arquivo
+brgliner --model data/runs/v1/best --json "texto"                  # spans + texto em JSON
+```
+
 Textos longos são lidos em janelas sobrepostas (decisão 49), então um contrato inteiro pode ir
 numa chamada só. `import brgliner` não carrega o PyTorch: ele só entra ao carregar um modelo.
 
@@ -375,6 +384,14 @@ python scripts/train_lora.py --name v1            # + --wandb para registrar no 
 python scripts/predict_baseline.py lora --adapter data/runs/v1/best
 python scripts/report_baselines.py               # ★ lora-v1 (oficial) + híbrido + união
 
+# a qualquer momento, na VALIDAÇÃO: o pipeline completo (fusão) ao lado das alternativas
+V="--gold data/synthetic/val.jsonl --out-dir data/eval/val-v1/preds"
+python scripts/predict_baseline.py regex $V
+python scripts/predict_baseline.py fastino --prompts descricao $V
+python scripts/predict_baseline.py lora --adapter data/runs/v1/best $V
+python scripts/report_baselines.py --gold data/synthetic/val.jsonl --preds data/eval/val-v1/preds \
+    --out data/eval/val-v1.md --official fusao
+
 # v2 (dados com datas corrigidas, decisão 48): monta em segundos, sem o LLM, e treina
 mkdir -p data/synthetic-v2/cache
 cp data/synthetic/cache/{llm,llm_negativo,lener}.jsonl data/synthetic-v2/cache/
@@ -538,8 +555,8 @@ pip install --upgrade pip            # pip ≥ 25.1 entende o --group dev abaixo
 # 2. PyTorch com CUDA 13.0 PRIMEIRO (sem GPU NVIDIA: troque cu130 por cpu)
 pip install torch --index-url https://download.pytorch.org/whl/cu130
 
-# 3. o projeto em modo editável + geração de dados + treino + ferramentas (ruff, pytest)
-pip install -e ".[data,train]" --group dev
+# 3. o projeto em modo editável + geração de dados + treino + ferramentas (ruff, pytest, build)
+pip install -e . --group dev --group data --group train
 
 # 4. conferir o ambiente (GPU, PyTorch; --model baixa o modelo base e roda um exemplo)
 python scripts/check_env.py --model
@@ -561,9 +578,10 @@ precisa de `torch`, não *qual build*. Se o pip resolver sozinho, ele baixa a bu
 (compilada para CUDA 13.2, mais nova que o driver). Instalando antes, a partir do índice do
 PyTorch, o pip vê que o `torch` já está satisfeito e não o substitui.
 
-**Extras e grupos:** `.[data,train]` são *extras* do pacote (também existem no PyPI:
-`pip install brgliner[data]`). `--group dev` é um *grupo de dependências* (PEP 735): ferramentas
-de desenvolvimento que não vão para o PyPI.
+**Grupos de dependências:** `--group dev`, `--group data` e `--group train` são *grupos* (PEP 735):
+existem só no repositório e não vão para o PyPI. Quem instala o pacote recebe só a inferência; o
+`brgliner_data` (gerar dados, avaliar, treinar) só faz sentido junto com os `scripts/` daqui
+(decisão 54).
 
 ##  Estrutura do repositório
 
@@ -578,9 +596,11 @@ brazilian-gliner/
 │   │   ├── spans.py         # Span: o formato de saída comum a todas as camadas
 │   │   ├── model.py         # GLiNER2 + adapter; lê textos longos em janelas sobrepostas
 │   │   ├── fusion.py        # regras de fusão regex + modelo (bordas, rótulo, DV forte)
-│   │   ├── detector.py      # Detector: regex + modelo + fusão numa chamada
+│   │   ├── detector.py      # Detector: regex + modelo + fusão + propagação numa chamada
+│   │   ├── propagate.py     # repetições e partes de nomes ("Carla assina"); bordas dos nomes
+│   │   ├── __main__.py      # linha de comando: python -m brgliner / brgliner "texto"
 │   │   └── anonymize.py     # Anonymizer: tag / mask / fake
-│   └── brgliner_data/       # geração de dados (extra [data])
+│   └── brgliner_data/       # geração de dados, avaliação e treino (só no repositório, fora do pacote)
 │       ├── generators.py    # valores por rótulo: DV válido/corrompido, Faker pt_BR, variação de formato
 │       ├── placeholders.py  # "{CPF_1}" → valor + offsets
 │       ├── records.py       # formato JSONL da gliner2 + checagem de fronteira de palavra
@@ -604,13 +624,23 @@ brazilian-gliner/
 └── pyproject.toml
 ```
 
-**Extras do pacote:**
+**O que vai para onde:**
 
 | Comando | Instala |
 |---|---|
-| `pip install brgliner` | Só inferência: regex, modelo, fusão e anonimizador |
-| `pip install brgliner[data]` | + geração de dados (Faker, cliente Ollama) |
-| `pip install brgliner[train]` | + treino (LoRA, W&B) |
+| `pip install brgliner` (fase 8; hoje: `pip install dist/brgliner-0.1.0-py3-none-any.whl`) | Só inferência: regex, modelo, fusão, propagação, anonimizador e o comando `brgliner` (~50 KB + PyTorch) |
+| `pip install -e . --group data` | + geração de dados (Faker, cliente Ollama), só no repositório |
+| `pip install -e . --group train` | + treino (LoRA, W&B), só no repositório |
+
+**Gerar e testar o pacote** (o mesmo que o CI faz no job `package`):
+
+```bash
+python -m build                                   # → dist/brgliner-0.1.0-py3-none-any.whl e .tar.gz
+python3 -m venv ~/.venvs/brgliner-teste           # venv limpo, fora do projeto
+~/.venvs/brgliner-teste/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+~/.venvs/brgliner-teste/bin/pip install dist/brgliner-0.1.0-py3-none-any.whl
+cd ~ && ~/.venvs/brgliner-teste/bin/brgliner "CPF 529.982.247-25"   # → CPF [CPF]
+```
 
 ##  Qualidade, CI e releases
 
@@ -643,10 +673,24 @@ jobs:
           cache: pip
       - run: pip install --upgrade pip
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu   # sem GPU no CI
-      - run: pip install -e . --group dev
+      - run: pip install -e . --group dev --group data   # data: Faker, nos testes dos geradores
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -m "not gpu and not model"
+
+  package:  # o pacote, instalado num venv limpo, funciona fora do repositório?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install build && python -m build
+      - run: python -m venv /tmp/usuario
+      - run: /tmp/usuario/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: /tmp/usuario/bin/pip install dist/*.whl
+      - run: cd /tmp && /tmp/usuario/bin/brgliner "CPF 529.982.247-25" | grep -qx "CPF \[CPF\]"
+      - run: cd /tmp && ! /tmp/usuario/bin/python -c "import brgliner_data"   # não pode ir junto
 ```
 
 **`release.yml` — publicação no PyPI.** Ao criar uma tag `vX.Y.Z`, o workflow builda o pacote com
@@ -705,9 +749,9 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 - [x] **Fase 2 — Dados sintéticos:** geradores ✓, placeholders + formato ✓, bake-off do LLM ✓ (gemma → treino, qwen → teste), templates ✓, filtro de nomes vazados ✓, negativos difíceis ✓, LeNER-Br ✓, montagem ✓ (6.002 treino + 600 validação, 282 min)
 - [x] **Fase 3 — Teste manual:** 300 exemplos revisados no Label Studio (**antes** de treinar) · 270 do qwen + 46 à mão, 16 descartados na revisão · congelado em 11/12/2026
 - [x] **Fase 4 — Baselines zero-shot:** regex, Fastino PII, gliner2.5-multi, urchade e híbrido regex + Fastino · a régua é o híbrido: F1 93,9, vazamento 5,1%
-- [ ] **Fase 5 — Fine-tuning LoRA:** treino local, acompanhado no W&B
-- [ ] **Fase 6 — Avaliação:** análise de erros, calibração de threshold por rótulo, comparação com os baselines
-- [ ] **Fase 7 — Pacote:** fusão + anonimizador + API pública do `brgliner`
+- [x] **Fase 5 — Fine-tuning LoRA:** v1 em 58 min na RTX 5050 · teste: F1 94,8 e vazamento 1,0% (régua: 93,9 e 5,1%) · dados v2 prontos (datas, decisão 48), treino da v2 pendente
+- [x] **Fase 6 — Avaliação:** análise de erros da v1 (vício da data, CNH × CPF, CNS × título) · avaliação na validação com as mesmas ferramentas · threshold único 0,5 (decisão 53)
+- [x] **Fase 7 — Pacote:** `Detector` (modelo + regex + fusão + propagação), `Anonymizer` (tag/mask/fake), comando `brgliner`, pacote 0.1.0 testado num venv limpo
 - [ ] **Fase 8 — Publicação:** modelo (mesclado + adapter) e dataset no HF, release no PyPI (`release.yml`), demo Gradio no HF Space
 
 ##  Registro de decisões
@@ -766,6 +810,10 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 50 | Fusão: só DV forte (2 dígitos) desmente o modelo; `chave_pix` do modelo sempre vence | Na validação, fusão 98,8 F1 / 0,14% de vazamento, contra 98,6 / 0,24% do LoRA + regex do CNJ e 95,3 / 0,14% da união. Com DV de 1 dígito, um telefone virava PIS. As regras b-d foram refinadas depois de ver os erros da v1 no teste, então a fusão só tem número honesto num teste novo |
 | 51 | `fake` com listas embutidas, sem Faker | O pacote de inferência fica sem dependência nova. Documentos saem com DV válido e na mesma máscara do original; a troca é consistente no documento (o mesmo CPF com e sem máscara, "Maria Souza" … "Maria"), e nenhuma palavra do nome verdadeiro reaparece no falso |
 | 52 | `mask` segue o padrão do governo no CPF (`***.456.789-**`) e preserva o tamanho no resto | É o formato que o leitor brasileiro reconhece. Preservar o tamanho revela o comprimento do nome; quando isso importa, a saída é `tag` |
+| 53 | Threshold único de 0,5, sem calibração por rótulo (por enquanto) | Na validação v1 o F1 da fusão mal se mexe entre 0,3 e 0,7 (98,8 / 98,9 / 98,9): o modelo dá confiança perto de 1 ou perto de 0, e a validação sintética já está saturada. Calibrar por rótulo aqui seria ajustar ruído; vale rever com a validação da v2 e o teste novo |
+| 54 | O pacote publicado leva só o `brgliner`; `data` e `train` viram grupos (PEP 735) | O `brgliner_data` só funciona com os `scripts/` do repositório, que não vão para o PyPI. Quem instala recebe ~50 KB de código e só a dependência `gliner2[local]`; no modo editável, `src/` inteira continua no caminho |
+| 55 | Propagação: primeiro nome sempre; sobrenome sozinho só com tratamento ("Sr. Rocha"); nunca antes de "S/A"/"Ltda." nem depois de "São" | O modelo acha "Carla Mendes Rocha" e perde o "Carla assina." adiante. Propagar todo sobrenome criou 12 falsos positivos na validação ("Teixeira S/A", "1.ª Câmara"); com as restrições, 1. A validação (textos curtos, recall de pessoa já 100%) não mede o ganho, só confere que não piora |
+| 56 | Nome com maiúsculas perde as palavras minúsculas do fim ("Maria confirma" → "Maria") | O modelo às vezes estica o nome sobre o verbo seguinte. Partículas no meio ficam e nomes todo em minúsculo (chat) não são tocados |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

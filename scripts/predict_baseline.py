@@ -13,6 +13,10 @@ num venv só dele (ver README, "Avaliação"):
 Fase 5, o modelo treinado (adapter LoRA; o prompt é lido do resumo.json do treino):
     python scripts/predict_baseline.py lora --adapter data/runs/v1/best
 
+Fase 7, na validação em vez do teste (é onde se compara e se ajusta):
+    python scripts/predict_baseline.py lora --adapter data/runs/v1/best \
+        --gold data/synthetic/val.jsonl --out-dir data/eval/val-v1/preds
+
 Grava data/eval/preds/<baseline>-<prompts>.jsonl com threshold baixo (0,1); o threshold de
 verdade é aplicado no `report_baselines.py`. Nada aqui ajusta nada: o teste só é lido.
 """
@@ -111,12 +115,19 @@ def main() -> None:
     parser.add_argument("baseline", choices=["regex", *MODELS, "lora"])
     parser.add_argument("--adapter", type=Path, help="pasta do adapter (só para `lora`)")
     parser.add_argument("--prompts", choices=["rotulo", "descricao"], default="descricao")
-    parser.add_argument("--test", type=Path, default=Path("data/test/test.jsonl"))
+    parser.add_argument(
+        "--gold",
+        "--test",
+        dest="gold",
+        type=Path,
+        default=Path("data/test/test.jsonl"),
+        help="gabarito (o teste, ou a validação: data/synthetic/val.jsonl)",
+    )
     parser.add_argument("--out-dir", type=Path, default=Path("data/eval/preds"))
     parser.add_argument("--batch-size", type=int, default=8)
     args = parser.parse_args()
 
-    examples = load_gold(args.test)
+    examples = load_gold(args.gold)
     started = time.perf_counter()
     if args.baseline == "regex":
         name, predictions = "regex", run_regex(examples)

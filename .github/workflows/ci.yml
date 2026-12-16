@@ -20,7 +20,7 @@
         # depois o pacote em modo editável + ferramentas de desenvolvimento (ruff, pytest).
         - run: pip install --upgrade pip
         - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-        - run: pip install -e ".[data]" --group dev  # [data]: Faker, usado nos testes dos geradores
+        - run: pip install -e . --group dev --group data  # data: Faker, usado nos testes dos geradores
 
         - run: ruff check .
         - run: ruff format --check .
@@ -28,3 +28,22 @@
         # Testes que precisam de GPU ou do modelo rodam só localmente.
         - run: pytest -m "not gpu and not model"
   
+
+    # O pacote (wheel) instalado num venv limpo, fora do repositório: pega o que o `pip install -e .`
+    # esconde (arquivo que não entrou no wheel, import do brgliner_data, comando quebrado).
+    package:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+
+        - uses: actions/setup-python@v5
+          with:
+            python-version: "3.13"
+            cache: pip
+
+        - run: pip install build && python -m build
+        - run: python -m venv /tmp/usuario
+        - run: /tmp/usuario/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+        - run: /tmp/usuario/bin/pip install dist/*.whl
+        - run: cd /tmp && /tmp/usuario/bin/brgliner "CPF 529.982.247-25" | grep -qx "CPF \[CPF\]"
+        - run: cd /tmp && ! /tmp/usuario/bin/python -c "import brgliner_data"  # não pode ir junto

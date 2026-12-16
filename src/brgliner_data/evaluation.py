@@ -1,17 +1,4 @@
-"""Avaliação no conjunto de teste congelado: previsões → precisão, recall e F1 por rótulo.
 
-Cada baseline grava as previsões num JSONL (um texto por linha) com threshold baixo; o threshold
-de verdade é aplicado aqui, depois. Assim um único passe pelo modelo serve para comparar vários
-thresholds sem rodar a GPU de novo.
-
-Três jeitos de contar acerto, do mais exigente ao mais frouxo:
-
-- **exato**: mesmo rótulo e mesmas bordas (a métrica principal, como no README);
-- **parcial**: mesmo rótulo e pelo menos 1 caractere em comum (borda errada, ex.: pegou "Maria"
-  de "Maria Souza");
-- **vazamento**: o trecho verdadeiro não foi tocado por NENHUMA previsão, de nenhum rótulo. É o
-  que importa para anonimizar: um CPF marcado como `cnh` ainda é mascarado, um CPF ignorado vaza.
-"""
 
 from __future__ import annotations
 
@@ -34,10 +21,11 @@ class Example:
 
 
 def load_gold(path: Path) -> list[Example]:
-    """O `test.jsonl` (formato gliner2 + `meta.uid`) como exemplos com spans."""
+    """Um gabarito no formato gliner2 como exemplos com spans. O uid vem de `meta.uid` (teste) ou,
+    sem ele, da posição da linha (validação sintética)."""
     examples = []
     with path.open(encoding="utf-8") as f:
-        for line in f:
+        for i, line in enumerate(f):
             record = json.loads(line)
             spans = tuple(
                 sorted(
@@ -49,8 +37,22 @@ def load_gold(path: Path) -> list[Example]:
                     key=lambda s: (s.start, s.end),
                 )
             )
-            examples.append(Example(record["meta"]["uid"], record["input"], spans))
+            uid = record.get("meta", {}).get("uid", str(i))
+            examples.append(Example(uid, record["input"], spans))
     return examples
+
+
+def annotated_labels(path: Path) -> tuple[str, ...]:
+    """Os rótulos que o gabarito anota (os que aparecem como chave, mesmo vazios).
+
+    O teste anota os 19; a validação sintética, só os 18 que o modelo aprende (sem o
+    `processo_cnj`). Uma previsão de rótulo não anotado não pode contar como erro.
+    """
+    seen: set[str] = set()
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            seen.update(json.loads(line)["output"]["entities"])
+    return tuple(label for label in ALL_LABELS if label in seen)
 
 
 def write_predictions(path: Path, predictions: dict[str, Sequence[Span]], **meta: object) -> None:

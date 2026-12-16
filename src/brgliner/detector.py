@@ -14,6 +14,7 @@ from typing import Any
 
 from brgliner.fusion import fuse
 from brgliner.model import DEFAULT_THRESHOLD, Model
+from brgliner.propagate import propagate, trim_names
 from brgliner.spans import Span
 
 
@@ -45,6 +46,11 @@ class Detector:
     def detect_batch(self, texts: Sequence[str]) -> list[list[Span]]:
         """Como `detect`, mas passa os textos pelo modelo em lotes (bem mais rápido na GPU)."""
         if self.model is None:
-            return [fuse(text, []) for text in texts]
+            return [combine(text, []) for text in texts]
         predictions = self.model.predict_batch(texts)
-        return [fuse(text, spans) for text, spans in zip(texts, predictions, strict=True)]
+        return [combine(text, spans) for text, spans in zip(texts, predictions, strict=True)]
+
+
+def combine(text: str, model_spans: Sequence[Span]) -> list[Span]:
+   
+    return propagate(text, trim_names(fuse(text, model_spans)))

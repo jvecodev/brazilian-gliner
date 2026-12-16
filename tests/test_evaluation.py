@@ -11,6 +11,7 @@ from brgliner.spans import Span
 from brgliner_data.evaluation import (
     Counts,
     Example,
+    annotated_labels,
     hybrid,
     load_gold,
     read_predictions,
@@ -121,6 +122,18 @@ def test_load_gold_reads_test_format(tmp_path):
     [example] = load_gold(path)
     assert example.uid == "t1"
     assert [s.label for s in example.spans] == ["person", "cpf"]
+
+
+def test_load_gold_reads_validation_format_and_its_labels(tmp_path):
+    """A validação sintética não tem `meta.uid` nem anota o `processo_cnj`."""
+    entities = {label: [] for label in ALL_LABELS if label != "processo_cnj"}
+    entities["person"] = [{"text": NAME.text, "start": NAME.start, "end": NAME.end}]
+    path = tmp_path / "val.jsonl"
+    lines = [json.dumps({"input": TEXT, "output": {"entities": entities}}, ensure_ascii=False)] * 2
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert [e.uid for e in load_gold(path)] == ["0", "1"]
+    labels = annotated_labels(path)
+    assert "processo_cnj" not in labels and len(labels) == len(ALL_LABELS) - 1
 
 
 def test_descriptions_are_short_enough_for_gliner_v1():
