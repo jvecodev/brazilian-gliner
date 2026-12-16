@@ -27,6 +27,7 @@ brgliner = "brgliner.__main__:main"  # o comando `brgliner "texto"`, igual a `py
 
 [project.urls]
 Repository = "https://github.com/jvecodev/brazilian-gliner"
+Issues = "https://github.com/jvecodev/brazilian-gliner/issues"
 
 # Grupos de dependências (PEP 735): só para quem trabalha no repositório, não vão para o PyPI.
 #   pip install -e . --group dev                  # ruff, pytest, build

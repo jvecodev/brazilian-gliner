@@ -52,5 +52,5 @@ class Detector:
 
 
 def combine(text: str, model_spans: Sequence[Span]) -> list[Span]:
-   
+
     return propagate(text, trim_names(fuse(text, model_spans)))

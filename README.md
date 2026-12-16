@@ -8,7 +8,9 @@
 > Hugging Face, a `pip install brgliner` package and a Gradio demo. No real personal data is
 > ever used.
 
-> **Status:** em construção — fase 0 (setup). Veja o [roadmap](#-roadmap).
+> **Status:** v0.1.0 (alpha) · modelo [`JoaoVCO/brgliner-pii-v1`](https://huggingface.co/JoaoVCO/brgliner-pii-v1)
+> · dataset [`JoaoVCO/brgliner-pii-synthetic`](https://huggingface.co/datasets/JoaoVCO/brgliner-pii-synthetic)
+> · teste: F1 94,8% e vazamento 1,0%. Veja o [roadmap](https://github.com/jvecodev/brazilian-gliner#-roadmap).
 
 ---
 
@@ -525,7 +527,7 @@ não eram de nascimento, e trocou `cpf`/`chave_pix`/`email` conforme o contexto.
 **O teste está congelado** (`data/test/test.jsonl`, sha256 `6074e651…cb1903`): não muda mais e
 nenhum texto dele é usado para ajustar prompt, limiar ou treino — senão a nota deixa de valer.
 
-As regras de marcação de cada rótulo estão no [guia de anotação](docs/guia_anotacao.md). A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
+As regras de marcação de cada rótulo estão no [guia de anotação](https://github.com/jvecodev/brazilian-gliner/blob/main/docs/guia_anotacao.md). A pré-anotação junta três origens: spans dos placeholders (exatos), a regex e o modelo base da
 Fastino em zero-shot; na revisão, você confere, corrige e completa. O Label Studio conta posições
 em UTF-16 (JavaScript), e o Python em code points: um emoji desalinharia todos os spans seguintes,
 por isso os offsets são convertidos na ida e na volta.
@@ -617,9 +619,11 @@ brazilian-gliner/
 │       └── corpora/         # adaptadores de corpora públicos (lener.py)
 ├── data/                    # ignorado pelo git (raw/, synthetic/, test/, eval/, runs/)
 ├── docs/                    # guia de anotação, ADRs e diagramas
+│   └── hf/                  # model card e dataset card do Hugging Face (com o marcador {HF_USER})
+├── space/                   # demo Gradio do HF Space (app.py, requirements.txt, README.md)
 ├── tests/
 ├── scripts/                 # check_env, bakeoff, demo_pipeline, build_dataset, build_test, import_test,
-│                            # predict_baseline, report_baselines, train_lora
+│                            # predict_baseline, report_baselines, train_lora, merge_lora, prepare_hf
 ├── .github/workflows/       # ci.yml e release.yml
 └── pyproject.toml
 ```
@@ -693,41 +697,53 @@ jobs:
       - run: cd /tmp && ! /tmp/usuario/bin/python -c "import brgliner_data"   # não pode ir junto
 ```
 
-**`release.yml` — publicação no PyPI.** Ao criar uma tag `vX.Y.Z`, o workflow builda o pacote com
-`python -m build` e o publica no PyPI via **trusted publishing** (OIDC). Não há token guardado no
-repositório:
+**`release.yml` — publicação no PyPI.** Gera o pacote uma vez e publica por *trusted publishing*
+(OIDC): o PyPI confia neste workflow, e não há token guardado no repositório. Duas formas de rodar:
 
-```yaml
-name: Release
-on:
-  push:
-    tags: ["v*.*.*"]
+| Como | Para onde | Para quê |
+|---|---|---|
+| à mão: aba *Actions* → *Release* → *Run workflow* | **TestPyPI** (`test.pypi.org`) | ensaio: conferir a página e o `pip install` antes do de verdade |
+| enviando uma tag `vX.Y.Z` | **PyPI** | a publicação real; o job confere antes que a tag bate com a versão do `pyproject.toml` |
 
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write          # necessário para o trusted publishing
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: pip install build && python -m build   # gera dist/*.whl e dist/*.tar.gz
-      - uses: pypa/gh-action-pypi-publish@release/v1
-```
-
-Fluxo de uma release:
+A conferência da tag existe porque uma versão publicada no PyPI **nunca pode ser substituída**,
+nem apagando: errar a tag custaria um número de versão.
 
 ```bash
+# 1. ensaio (depois de cadastrar o publisher no TestPyPI): Actions → Release → Run workflow
+python3 -m venv /tmp/ensaio && /tmp/ensaio/bin/pip install \
+    --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ brgliner
+# 2. de verdade
 git tag v0.1.0
-git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
+git push origin v0.1.0
 ```
 
-> O trusted publishing exige um cadastro único no PyPI: em *Publishing* → *Add a new pending
-> publisher*, informar o repositório `jvecodev/brazilian-gliner`, o workflow `release.yml` e o
-> environment `pypi`.
+> O trusted publishing exige um cadastro único em cada site (pypi.org e test.pypi.org): em
+> *Publishing* → *Add a new pending publisher*, informar o repositório `jvecodev/brazilian-gliner`,
+> o workflow `release.yml` e o environment (`pypi` ou `testpypi`).
+
+### Hugging Face: modelo, dataset e demo
+
+Tudo é montado localmente em `data/release/` e só sobe com um comando explícito:
+
+```bash
+python scripts/merge_lora.py data/runs/brgliner-lora-v1/best        # modelo único + confere previsões
+python scripts/prepare_hf.py --hf-user JoaoVCO                     # → data/release/{model,dataset,space}
+
+hf auth login                                                       # token "write" do Hugging Face
+hf upload JoaoVCO/brgliner-pii-v1 data/release/model
+hf upload JoaoVCO/brgliner-pii-synthetic data/release/dataset --repo-type dataset
+hf upload JoaoVCO/brgliner-demo data/release/space --repo-type space   # depois do PyPI
+```
+
+- **Modelo:** o mesclado na raiz (1,2 GB, carrega sem o `peft` e sem baixar o base) e o adapter
+  em `adapter/` (13 MB). O `merge_lora.py` compara os dois na validação: 600 de 600 textos com
+  os mesmos spans, confiança diferente em no máximo 0,00001, e o mesclado ~10% mais rápido.
+- **Dataset:** `train` e `validation` na configuração padrão; o teste, se publicado, numa
+  configuração `test` à parte, porque tem um rótulo a mais (`processo_cnj`).
+- **Demo:** o Space instala o `brgliner` do PyPI, então sobe por último. Tem limite de 5.000
+  caracteres, telemetria do Gradio desligada e um aviso para não colar dados reais.
+- **Avisos de licença:** os dois repositórios levam um `NOTICE` com o aviso exigido pelos termos
+  do Gemma e, no dataset, a licença MIT do LeNER-Br (decisão 58).
 
 ##  Privacidade e LGPD
 
@@ -752,7 +768,7 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 - [x] **Fase 5 — Fine-tuning LoRA:** v1 em 58 min na RTX 5050 · teste: F1 94,8 e vazamento 1,0% (régua: 93,9 e 5,1%) · dados v2 prontos (datas, decisão 48), treino da v2 pendente
 - [x] **Fase 6 — Avaliação:** análise de erros da v1 (vício da data, CNH × CPF, CNS × título) · avaliação na validação com as mesmas ferramentas · threshold único 0,5 (decisão 53)
 - [x] **Fase 7 — Pacote:** `Detector` (modelo + regex + fusão + propagação), `Anonymizer` (tag/mask/fake), comando `brgliner`, pacote 0.1.0 testado num venv limpo
-- [ ] **Fase 8 — Publicação:** modelo (mesclado + adapter) e dataset no HF, release no PyPI (`release.yml`), demo Gradio no HF Space
+- [ ] **Fase 8 — Publicação:** modelo e dataset v1 no HF ✓ (`JoaoVCO/brgliner-pii-v1`, `JoaoVCO/brgliner-pii-synthetic`) · PyPI (`release.yml`: TestPyPI → PyPI) e demo no HF Space pendentes
 
 ##  Registro de decisões
 
@@ -814,6 +830,11 @@ git push origin v0.1.0   # dispara o release.yml → pacote no PyPI
 | 54 | O pacote publicado leva só o `brgliner`; `data` e `train` viram grupos (PEP 735) | O `brgliner_data` só funciona com os `scripts/` do repositório, que não vão para o PyPI. Quem instala recebe ~50 KB de código e só a dependência `gliner2[local]`; no modo editável, `src/` inteira continua no caminho |
 | 55 | Propagação: primeiro nome sempre; sobrenome sozinho só com tratamento ("Sr. Rocha"); nunca antes de "S/A"/"Ltda." nem depois de "São" | O modelo acha "Carla Mendes Rocha" e perde o "Carla assina." adiante. Propagar todo sobrenome criou 12 falsos positivos na validação ("Teixeira S/A", "1.ª Câmara"); com as restrições, 1. A validação (textos curtos, recall de pessoa já 100%) não mede o ganho, só confere que não piora |
 | 56 | Nome com maiúsculas perde as palavras minúsculas do fim ("Maria confirma" → "Maria") | O modelo às vezes estica o nome sobre o verbo seguinte. Partículas no meio ficam e nomes todo em minúsculo (chat) não são tocados |
+| 57 | O modelo vai para o HF mesclado, com o adapter numa subpasta | Mesclado, carrega com uma linha e sem baixar o base (1,2 GB) nem depender do `peft`; o adapter (13 MB) fica para quem quiser treinar em cima. O `merge_lora.py` confere que os dois preveem o mesmo antes de publicar |
+| 58 | Modelo Apache 2.0, dataset MIT, ambos com `NOTICE` do Gemma | O modelo herda a licença do base. O dataset tem texto do LeNER-Br (MIT, que exige levar o aviso de copyright) e saídas do Gemma: os termos não reivindicam as saídas, mas um modelo treinado com elas pode contar como "derivado", e o aviso exigido nesse caso custa uma linha |
+| 59 | Publicação no PyPI passa antes pelo TestPyPI, e a tag tem de bater com a versão | No PyPI uma versão nunca pode ser substituída; o ensaio pega README quebrado ou dependência errada sem gastar número |
+| 60 | Demo com aviso "não cole dados reais", limite de 5.000 caracteres e telemetria desligada | O texto digitado vai para servidores do Hugging Face; a demo serve para mostrar, e o uso de verdade é o pacote, rodando na máquina de quem usa |
+| 61 | Dado falso: nome do mesmo gênero quando dá para saber; rua nunca igual à real | Achados testando a demo: "o Pedro" virava "o Juliana", e "Rua das Flores, 42" podia virar "Rua das Flores, 1355" por sorteio, o que parece vazamento |
 
 Decisões futuras serão registradas como ADRs em `docs/adr/`.
 

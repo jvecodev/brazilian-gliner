@@ -7,6 +7,7 @@ import re
 import pytest
 
 from brgliner import Anonymizer, Span
+from brgliner.anonymize import FEMALE_NAMES, MALE_NAMES
 from brgliner.validators import checksum_valid
 
 
@@ -142,3 +143,19 @@ def test_fake_name_never_reuses_a_real_name_part():
     for seed in range(200):
         fake = Anonymizer("fake", seed=seed).apply(text, span)
         assert not {w.casefold() for w in fake.split()} & {"ana", "souza", "lima", "silva"}
+
+
+def test_fake_person_keeps_gender_when_known():
+    for real, pool in (("Pedro Alves", MALE_NAMES), ("Carla Rocha", FEMALE_NAMES)):
+        for seed in range(20):
+            text = f"sou {real}"
+            fake = Anonymizer("fake", seed=seed).apply(text, spans_of(text, (real, "person")))
+            assert fake.split()[1] in pool
+
+
+def test_fake_address_never_reuses_the_real_street():
+    text = "moro na Rua das Flores, 42"
+    for seed in range(50):
+        spans = spans_of(text, ("Rua das Flores, 42", "address"))
+        fake = Anonymizer("fake", seed=seed).apply(text, spans)
+        assert "Flores" not in fake

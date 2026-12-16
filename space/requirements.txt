@@ -1,0 +1,5 @@
+# O Gradio vem do próprio Space (sdk_version no README.md); aqui só o resto.
+# PyTorch só-CPU: o Space grátis não tem GPU, e a build CPU é ~5× menor.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+brgliner==0.1.0

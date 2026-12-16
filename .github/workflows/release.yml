@@ -1,0 +1,66 @@
+  name: Release
+
+  # Duas formas de rodar:
+  # - à mão (aba Actions → Release → Run workflow): publica no TestPyPI, o "PyPI de ensaio";
+  # - uma tag vX.Y.Z enviada ao GitHub: publica no PyPI de verdade.
+  # Nos dois casos sem token guardado: o PyPI confia neste workflow via trusted publishing (OIDC).
+  on:
+    workflow_dispatch:
+    push:
+      tags: ["v*.*.*"]
+
+  jobs:
+    build:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v4
+
+        - uses: actions/setup-python@v5
+          with:
+            python-version: "3.13"
+
+        - run: pip install build && python -m build  # gera dist/*.whl e dist/*.tar.gz
+
+        # A tag tem de bater com a versão do pyproject.toml: uma versão publicada no PyPI nunca
+        # pode ser substituída, então errar aqui custa um número de versão.
+        - name: Conferir tag × versão
+          if: github.ref_type == 'tag'
+          run: |
+            version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+            test "v$version" = "${{ github.ref_name }}" || { echo "tag ${{ github.ref_name }} ≠ versão $version"; exit 1; }
+
+        - uses: actions/upload-artifact@v4
+          with:
+            name: dist
+            path: dist/
+
+    testpypi:
+      if: github.event_name == 'workflow_dispatch'
+      needs: build
+      runs-on: ubuntu-latest
+      environment: testpypi
+      permissions:
+        id-token: write  # necessário para o trusted publishing
+      steps:
+        - uses: actions/download-artifact@v4
+          with:
+            name: dist
+            path: dist/
+        - uses: pypa/gh-action-pypi-publish@release/v1
+          with:
+            repository-url: https://test.pypi.org/legacy/
+            skip-existing: true  # rodar de novo com a mesma versão não dá erro
+
+    pypi:
+      if: github.ref_type == 'tag'
+      needs: build
+      runs-on: ubuntu-latest
+      environment: pypi
+      permissions:
+        id-token: write
+      steps:
+        - uses: actions/download-artifact@v4
+          with:
+            name: dist
+            path: dist/
+        - uses: pypa/gh-action-pypi-publish@release/v1

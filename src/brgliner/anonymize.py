@@ -1,19 +1,3 @@
-"""Anonimizador: troca cada span detectado por uma etiqueta, uma máscara ou um valor falso.
-
-| Estratégia | "Meu CPF é 529.982.247-25"  | Para quê                                          |
-|------------|-----------------------------|---------------------------------------------------|
-| `tag`      | "Meu CPF é [CPF]"           | o mais seguro; bom para mandar texto a um LLM     |
-| `mask`     | "Meu CPF é ***.982.247-**"  | o padrão do governo para CPF; o resto vira `*`    |
-| `fake`     | "Meu CPF é 318.004.562-90"  | texto realista para testes, demos e treino        |
-
-No `fake`, os documentos saem com **DV válido e no mesmo formato** (com ou sem máscara), e o
-valor é **consistente**: dentro de uma chamada de `apply`, o mesmo CPF vira sempre o mesmo CPF
-falso, e "Maria Souza" … "Maria" viram "Ana Lima" … "Ana". Assim o texto continua fazendo sentido.
-
-A máscara preserva o comprimento e a pontuação: "Maria Souza" → "***** *****". Isso revela o
-tamanho do nome; se isso importa, use `tag`.
-"""
-
 from __future__ import annotations
 
 import random
@@ -28,12 +12,15 @@ from brgliner.validators import cnh, cnpj, cns, cpf, pis, processo_cnj, renavam,
 STRATEGIES = ("tag", "mask", "fake")
 
 # Listas pequenas embutidas: o pacote de inferência não depende do Faker.
-FIRST_NAMES = (
+FEMALE_NAMES = (
     "Ana", "Beatriz", "Camila", "Daniela", "Eduarda", "Fernanda", "Gabriela", "Helena", "Isabela",
     "Juliana", "Larissa", "Mariana", "Natália", "Patrícia", "Renata", "Sofia", "Tatiane", "Vitória",
+)  # fmt: skip
+MALE_NAMES = (
     "André", "Bruno", "Carlos", "Diego", "Eduardo", "Felipe", "Gustavo", "Henrique", "Igor",
     "João", "Lucas", "Marcelo", "Nicolas", "Otávio", "Paulo", "Rafael", "Samuel", "Thiago",
 )  # fmt: skip
+FIRST_NAMES = FEMALE_NAMES + MALE_NAMES
 LAST_NAMES = (
     "Almeida", "Barbosa", "Cardoso", "Carvalho", "Castro", "Costa", "Dias", "Ferreira", "Gomes",
     "Lima", "Lopes", "Martins", "Melo", "Moreira", "Nunes", "Oliveira", "Pereira", "Ribeiro",
@@ -113,6 +100,20 @@ def _fill_digits(template: str, digits: str) -> str:
     """Põe `digits` nas posições dos dígitos (e letras) de `template`, mantendo a pontuação."""
     it = iter(digits)
     return "".join(next(it) if c.isalnum() else c for c in template)
+
+
+def _same_gender(first_name: str) -> tuple[str, ...]:
+    """Nomes do mesmo gênero, quando dá para saber: "o Pedro" não deve virar "o Juliana".
+
+    Usa as listas e, fora delas, a terminação: em português, nome em -a é quase sempre feminino e
+    em -o, masculino. Sem pista (Alice, Henri, Rosimeire), sorteia entre todos.
+    """
+    name = first_name.casefold()
+    if name in {n.casefold() for n in FEMALE_NAMES} or name.endswith("a"):
+        return FEMALE_NAMES
+    if name in {n.casefold() for n in MALE_NAMES} or name.endswith("o"):
+        return MALE_NAMES
+    return FIRST_NAMES
 
 
 def _ascii(text: str) -> str:
@@ -233,7 +234,8 @@ class _Faker:
         real = {w.casefold() for w in words}
         first = self.first_names.get(words[0].casefold())
         if first is None:
-            first = self.rng.choice([n for n in FIRST_NAMES if n.casefold() not in real])
+            pool = _same_gender(words[0])
+            first = self.rng.choice([n for n in pool if n.casefold() not in real])
             self.first_names[words[0].casefold()] = first
         surnames = self.rng.sample(
             [n for n in LAST_NAMES if n.casefold() not in real], len(words) - 1
@@ -248,7 +250,10 @@ class _Faker:
         kind = next(
             (t for t in STREET_TYPES if text.casefold().startswith(t.casefold() + " ")), "Rua"
         )
-        return f"{kind} {self.rng.choice(STREETS)}, {self.rng.randint(1, 2999)}"
+        # Como no nome: a rua sorteada não pode ser a verdadeira ("Rua das Flores, 42" → "Rua das
+        # Flores, 1355" parece que vazou, mesmo tendo sido sorte).
+        streets = [s for s in STREETS if s.casefold() not in text.casefold()]
+        return f"{kind} {self.rng.choice(streets)}, {self.rng.randint(1, 2999)}"
 
     def _birth_date(self, text: str) -> str:
         day, month = self.rng.randint(1, 28), self.rng.randint(1, 12)
